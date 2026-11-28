@@ -175,6 +175,29 @@ async def _netcheck_section(cfg: dict) -> tuple[str | None, bool]:
     from handlers.netcheck import get_netcheck_selection
     domains, _operators = get_netcheck_selection()
     lines: list[str] = []
+    # q2ip — порты прямых хостов с резидентных сетей РФ
+    try:
+        import services.q2ip as q2
+        qres = await q2.check_all()
+        q_ok, q_partial, q_blocked, q_down, q_error = q2.summarize(qres)
+        lines.append(f"🏠 Порты хостов (q2ip): доступно {q_ok} из {len(qres)}")
+        qproblems = [f"{r['label']}: блок, подключилось "
+                     f"{r['regions_ok']} из {r['regions_total']} регионов"
+                     for r in qres if r.get("state") == "blocked"]
+        qproblems += [f"{r['label']}: частично, подключилось "
+                      f"{r['regions_ok']} из {r['regions_total']}"
+                      for r in qres if r.get("state") == "partial"]
+        qproblems += [f"{r['label']}: сервер не отвечает и снаружи"
+                      for r in qres if r.get("state") == "down"]
+        if qproblems:
+            lines.append("🔴 <b>Проблемы портов:</b> " + "; ".join(qproblems))
+        elif q_error:
+            lines.append(f"⚠️ q2ip: не проверено хостов: {q_error}")
+        else:
+            lines.append("✅ Все порты хостов доступны с домашних сетей.")
+    except Exception as exc:
+        lines.append(f"🏠 Порты хостов (q2ip): ❌ не удалось проверить: "
+                     f"<code>{exc}</code>")
     # GhostMesh — доступность из российских сетей (главный сигнал)
     try:
         import services.ghostmesh as gm

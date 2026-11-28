@@ -1,20 +1,22 @@
 """Проверка наших доменов и IP по блокировкам и доступности из РФ.
 
-Экран в админке «🌐 Проверка операторов», два слоя:
+Экран в админке «🌐 Проверка операторов», три слоя:
 
-1. GhostMesh (services/ghostmesh.py) — главный: живые пробы из
-   ~23 российских сетей пытаются подключиться к доменам и IP
-   прямых хостов. Ловит ТСПУ-блокировки по IP, которых нет в
-   публичных списках (Швеция, 2026-11-28).
-2. Cheburcheck (services/cheburcheck.py) — статус тех же целей
+1. q2ip (services/q2ip.py) — TCP-подключения на реальные порты
+   прямых хостов с резидентных (домашних) сетей российских
+   провайдеров в 6 регионах + контрольная проба из-за рубежа.
+2. GhostMesh (services/ghostmesh.py) — живые пробы из ~23
+   российских сетей к доменам и IP прямых хостов. Ловит
+   ТСПУ-блокировки по IP, которых нет в публичных списках.
+3. Cheburcheck (services/cheburcheck.py) — статус тех же целей
    по спискам блокировок РКН: в списках или нет, заблокированные
    подсети, счётчики жалоб.
 
-Оба сервиса режут частые запросы лимитами, поэтому запросы идут
+Все сервисы режут частые запросы лимитами, поэтому запросы идут
 по одному, с паузами и повторами до окончательного ответа —
-проверка занимает от ~30 секунд до пары минут. Сначала
+проверка занимает от минуты до нескольких минут. Сначала
 показываем «⏳ Проверяю…», потом таблицу. Сбой одного слоя не
-роняет второй — его блок показывается как недоступный.
+роняет остальные — его блок показывается как недоступный.
 
 Настройки («⚙️ Настройки»): какие домены проверять (IP прямых
 хостов проверяются всегда). Хранятся в config.json, ключ
@@ -33,6 +35,7 @@ from telegram.ext import ContextTypes
 from config import load_config, save_config
 import services.cheburcheck as cc
 import services.ghostmesh as gm
+import services.q2ip as q2
 import services.globalping as gp  # только OPERATORS для веб-админки
 
 
@@ -59,6 +62,57 @@ def _save_selection(domains: list[str], operators: list[str]) -> None:
     cfg = load_config()
     cfg["netcheck"] = {"domains": domains, "operators": operators}
     save_config(cfg)
+
+
+def _render_q2(results: list[dict] | None) -> list[str]:
+    """Блок q2ip: TCP на порты хостов с резидентных сетей РФ."""
+    lines = ["🏠 <b>Порты хостов с домашних сетей (q2ip)</b>"]
+    if results is None:
+        lines.append("⚠️ q2ip недоступен — проверка портов в этот "
+                     "раз не удалась.")
+        return lines
+    problems: list[str] = []
+    for r in results:
+        head = f"<b>{r['label']}</b> — {r['shown']}"
+        state = r.get("state")
+        if state == "ok":
+            tail = (f"✅ подключается из всех регионов "
+                    f"({r['regions_ok']} из {r['regions_total']})")
+            lines.append(f"{head}\n{tail}")
+        elif state == "partial":
+            bad = ", ".join(r.get("bad_regions", [])[:4])
+            tail = (f"⚠️ <b>частично недоступен</b>: подключилось "
+                    f"{r['regions_ok']} из {r['regions_total']}")
+            if bad:
+                tail += f" · нет связи: {bad}"
+            lines.append(f"{head}\n{tail}")
+        elif state == "blocked":
+            bad = ", ".join(r.get("bad_regions", [])[:5])
+            tail = (f"❌ <b>блок ТСПУ</b>: подключилось "
+                    f"{r['regions_ok']} из {r['regions_total']} регионов")
+            if bad:
+                tail += f" · нет связи: {bad}"
+            lines.append(f"{head}\n{tail}")
+            problems.append(r["label"])
+        elif state == "down":
+            lines.append(f"{head}\n🔌 <b>сервер не отвечает</b> — "
+                         "недоступен и из-за рубежа, это не блок")
+            problems.append(r["label"])
+        else:
+            lines.append(f"{head}\n⚠️ не проверено ({r.get('error') or 'ошибка'})")
+    ok, partial, blocked, down, error = q2.summarize(results)
+    lines.append("")
+    if problems:
+        lines.append(f"❌ <b>Проблемы:</b> {', '.join(problems)} · "
+                     f"✅ доступно: {ok} · ⚠️ частично: {partial} · "
+                     f"не проверено: {error}")
+    elif partial:
+        lines.append(f"⚠️ Полных блоков нет · ✅ доступно: {ok} · "
+                     f"частично: {partial} · не проверено: {error}")
+    else:
+        lines.append(f"✅ Все порты хостов доступны · доступно: {ok} · "
+                     f"⚠️ не проверено: {error}")
+    return lines
 
 
 def _render_ghost(results: list[dict] | None) -> list[str]:
@@ -144,10 +198,13 @@ def _render_chebur(results: list[dict] | None) -> list[str]:
     return lines
 
 
-def _render(ghost: list[dict] | None, chebur: list[dict] | None) -> str:
+def _render(q2res: list[dict] | None, ghost: list[dict] | None,
+            chebur: list[dict] | None) -> str:
     now = datetime.now(ZoneInfo("Europe/Moscow")).strftime("%d.%m %H:%M")
     lines = ["🌐 <b>Проверка операторов</b>",
              f"<i>Проверено {now} МСК</i>", ""]
+    lines.extend(_render_q2(q2res))
+    lines.append("")
     lines.extend(_render_ghost(ghost))
     lines.append("")
     lines.extend(_render_chebur(chebur))
@@ -196,20 +253,20 @@ async def handle_netcheck_menu(query, context: ContextTypes.DEFAULT_TYPE = None)
     targets = ", ".join(d for _, d in domains)
     lines = [
         "🌐 <b>Проверка операторов</b>", "",
-        "<i>Два слоя. GhostMesh: живые пробы из ~23 российских "
-        "сетей пытаются подключиться к нашим доменам и IP — ловит "
+        "<i>Три слоя. q2ip: TCP-подключения на реальные порты "
+        "прямых хостов с домашних сетей российских провайдеров. "
+        "GhostMesh: живые пробы из ~23 российских сетей — ловит "
         "блоки ТСПУ. Cheburcheck: те же цели по спискам "
         "блокировок РКН.</i>",
         "",
         f"Домены: {targets}",
         "Плюс IP прямых хостов: Германия, Швеция, Латвия, Германия-2 "
         "(адреса определяются по именам хостов в момент проверки).", "",
-        "<i>Проверка занимает от ~30 секунд до пары минут: "
-        "GhostMesh реально гоняет пробы по российским сетям, а "
-        "при лимитах оба сервиса ждут и повторяют до "
-        "окончательного ответа по каждой цели. «❔ нет данных» у "
-        "Cheburcheck значит, что цели нет в его базе — это не "
-        "блокировка.</i>",
+        "<i>Проверка занимает от минуты до нескольких минут: "
+        "сервисы реально гоняют пробы, а при лимитах бот ждёт и "
+        "повторяет до окончательного ответа по каждой цели. "
+        "«❔ нет данных» у Cheburcheck значит, что цели нет в его "
+        "базе — это не блокировка.</i>",
     ]
     await query.edit_message_text(
         "\n".join(lines), parse_mode="HTML", disable_web_page_preview=True,
@@ -266,14 +323,19 @@ async def handle_netcheck_toggle(query, context: ContextTypes.DEFAULT_TYPE,
 async def handle_netcheck_run(query, context: ContextTypes.DEFAULT_TYPE):
     """Запускает проверку и показывает таблицу результатов."""
     await query.edit_message_text(
-        "⏳ <b>Проверяю доступность и списки…</b>\n\n"
-        "<i>GhostMesh гоняет пробы из российских сетей, Cheburcheck "
-        "смотрит списки РКН. От ~30 секунд до пары минут: при "
+        "⏳ <b>Проверяю порты, доступность и списки…</b>\n\n"
+        "<i>q2ip подключается к портам хостов с домашних сетей, "
+        "GhostMesh гоняет пробы из российских сетей, Cheburcheck "
+        "смотрит списки РКН. От минуты до нескольких минут: при "
         "лимитах жду и повторяю до окончательного ответа.</i>",
         parse_mode="HTML",
     )
     domains, _ = get_netcheck_selection()
-    ghost = chebur = None
+    q2res = ghost = chebur = None
+    try:
+        q2res = await q2.check_all()
+    except Exception:
+        q2res = None
     try:
         ghost = await gm.check_all(domains)
     except Exception:
@@ -282,10 +344,10 @@ async def handle_netcheck_run(query, context: ContextTypes.DEFAULT_TYPE):
         chebur = await cc.check_all(domains)
     except Exception:
         chebur = None
-    if ghost is None and chebur is None:
+    if q2res is None and ghost is None and chebur is None:
         await query.edit_message_text(
             "❌ <b>Не удалось проверить</b>\n\n"
-            "<i>Оба сервиса недоступны. Попробуй ещё раз через минуту.</i>",
+            "<i>Все сервисы недоступны. Попробуй ещё раз через минуту.</i>",
             parse_mode="HTML",
             reply_markup=InlineKeyboardMarkup([
                 [InlineKeyboardButton("🔁 Ещё раз",
@@ -296,7 +358,7 @@ async def handle_netcheck_run(query, context: ContextTypes.DEFAULT_TYPE):
         )
         return
     await query.edit_message_text(
-        _render(ghost, chebur), parse_mode="HTML", disable_web_page_preview=True,
+        _render(q2res, ghost, chebur), parse_mode="HTML", disable_web_page_preview=True,
         reply_markup=InlineKeyboardMarkup([
             [InlineKeyboardButton("🔄 Проверить ещё раз",
                                   callback_data="netcheck_run"),
