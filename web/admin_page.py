@@ -5183,34 +5183,30 @@ async function loadNetcheck(){
   h += "</dl>";
   h += '<h3>Домены</h3><div class="tblwrap"><table><thead><tr><th>Название</th><th>Домен</th></tr></thead><tbody>';
   (d.domains || []).forEach(function(x){ h += "<tr><td>" + esc(x.label || "") + '</td><td class="mono">' + esc(x.domain || "") + "</td></tr>"; });
-  h += '</tbody></table></div><h3>Операторы</h3><div class="tblwrap"><table><thead><tr><th>Оператор</th><th>ASN</th></tr></thead><tbody>';
-  (d.operators || []).forEach(function(x){ h += "<tr><td>" + esc(x.label || "") + '</td><td class="mono">' + esc((x.asns || []).join(", ")) + "</td></tr>"; });
-  h += "</tbody></table></div>";
+  h += '</tbody></table></div>';
+  h += '<p class="sub">IP прямых хостов (Германия, Швеция, Латвия, Германия-2) проверяются всегда.</p>';
   // Форма настроек: что проверять. Пустой выбор в конфиге = «все», поэтому
   // галочки ставим так: выбраны явно — по списку, список пуст — все.
-  const selD = d.selected_domains || [], selO = d.selected_operators || [];
-  const allD = d.all_domains || d.domains || [], allO = d.all_operators || d.operators || [];
-  h += '<h3>Настройки проверки</h3><p class="sub">Что проверять автоматически и вручную. Хотя бы один домен и один оператор должны остаться включёнными.</p>';
+  // Операторы здесь больше не настраиваются (как в ТГ): сохранённое
+  // значение пересылается при сохранении как есть — утренняя сводка
+  // Globalping его ещё читает.
+  const selD = d.selected_domains || [];
+  const allD = d.all_domains || d.domains || [];
+  h += '<h3>Настройки проверки</h3><p class="sub">Выбери, какие домены проверять. Должен остаться хотя бы один домен.</p>';
   h += '<div class="chkgrid"><b>Домены</b>';
   allD.forEach(function(x){
     const on = !selD.length || selD.indexOf(x.label) >= 0;
     h += '<label class="chk"><input type="checkbox" class="nc-dom" value="' + esc(x.label) + '"' + (on ? " checked" : "") + "> " + esc(x.label) + ' <span class="mut mono small">' + esc(x.domain) + "</span></label>";
-  });
-  h += '</div><div class="chkgrid"><b>Операторы</b>';
-  allO.forEach(function(x){
-    const on = !selO.length || selO.indexOf(x.label) >= 0;
-    h += '<label class="chk"><input type="checkbox" class="nc-op" value="' + esc(x.label) + '"' + (on ? " checked" : "") + "> " + esc(x.label) + "</label>";
   });
   h += '</div><label>Автопроверка раз в (дней)<input id="nc-days" type="number" min="1" value="' + (d.netcheck_days || 2) + '"></label>';
   h += '<div class="btnrow"><button id="nc-save">Сохранить настройки</button></div>';
   $("netcheck-out").innerHTML = h;
   $("nc-save").onclick = withSpin($("nc-save"), async function(){
     const doms = Array.prototype.map.call(document.querySelectorAll(".nc-dom:checked"), function(c){ return c.value; });
-    const ops = Array.prototype.map.call(document.querySelectorAll(".nc-op:checked"), function(c){ return c.value; });
-    if (!doms.length || !ops.length) { toast("Нужен хотя бы один домен и один оператор", "err"); return; }
+    if (!doms.length) { toast("Должен остаться хотя бы один домен.", "err"); return; }
     const body = {netcheck: {
       domains: doms.length === allD.length ? [] : doms,
-      operators: ops.length === allO.length ? [] : ops,
+      operators: d.selected_operators || [],
       netcheck_days: parseInt($("nc-days").value || "2", 10),
       netcheck_last_run: d.netcheck_last_run || null}};
     const r = await api("/settings", {method: "PATCH", headers: {"X-CSRF-Token": csrf()}, body: JSON.stringify(body)});
@@ -5219,31 +5215,65 @@ async function loadNetcheck(){
   });
 }
 $("btn-netcheck-show").onclick = function(){ loadNetcheck(); };
-const NC_STATE = {ok: ["ok", "Доступен"], blocked: ["bad", "Заблокирован"], error: ["warn", "Ошибка"], no_probe: ["warn", "Нет пробы"]};
+/* Проверка операторов — два слоя, как _render_q2/_render_chebur в ТГ
+   (handlers/netcheck.py): порты прямых хостов с домашних сетей (q2ip)
+   и списки блокировок (Cheburcheck). */
+function ncQ2Row(r){
+  const head = "<b>" + esc(r.label || "") + "</b> — " + esc(r.shown || r.target || "");
+  const st = r.state || "error";
+  let tail;
+  if (st === "ok") tail = "✅ подключается из всех регионов (" + (r.regions_ok || 0) + " из " + (r.regions_total || 0) + ")";
+  else if (st === "partial") tail = "⚠️ <b>частично недоступен</b>: подключилось " + (r.regions_ok || 0) + " из " + (r.regions_total || 0) + ((r.bad_regions || []).length ? " · нет связи: " + esc(r.bad_regions.slice(0, 4).join(", ")) : "");
+  else if (st === "blocked") tail = "❌ <b>блок ТСПУ</b>: подключилось " + (r.regions_ok || 0) + " из " + (r.regions_total || 0) + " регионов" + ((r.bad_regions || []).length ? " · нет связи: " + esc(r.bad_regions.slice(0, 5).join(", ")) : "");
+  else if (st === "down") tail = "🔌 <b>сервер не отвечает</b> — недоступен и из-за рубежа, это не блок";
+  else tail = "⚠️ не проверено (" + esc(r.error || "ошибка") + ")";
+  return "<tr><td>" + head + "<br>" + tail + "</td></tr>";
+}
+function ncQ2Summary(d){
+  const sm = d.q2_summary || {};
+  const problems = (d.q2 || []).filter(function(r){ return r.state === "blocked" || r.state === "down"; }).map(function(r){ return r.label; });
+  if (problems.length) return "❌ <b>Проблемы:</b> " + esc(problems.join(", ")) + " · ✅ доступно: " + (sm.ok || 0) + " · ⚠️ частично: " + (sm.partial || 0) + " · не проверено: " + (sm.error || 0);
+  if (sm.partial) return "⚠️ Полных блоков нет · ✅ доступно: " + (sm.ok || 0) + " · частично: " + (sm.partial || 0) + " · не проверено: " + (sm.error || 0);
+  return "✅ Все порты хостов доступны · доступно: " + (sm.ok || 0) + " · ⚠️ не проверено: " + (sm.error || 0);
+}
+function ncCheburRow(r){
+  const head = "<b>" + esc(r.label || "") + "</b> — " + esc(r.shown || r.target || "");
+  const st = r.state || "error";
+  let tail;
+  if (st === "ok") tail = "✅ не в списках" + (r.complaints ? " · ⚠️ жалоб за 14 дней: " + r.complaints : "");
+  else if (st === "blocked") tail = "❌ <b>в списках блокировок</b>" + ((r.subnets || []).length ? " · подсети: " + esc(r.subnets.slice(0, 3).join(", ")) : "");
+  else if (st === "unknown") tail = "❔ нет данных в базе Cheburcheck";
+  else tail = "⚠️ не проверено (" + esc(r.error || "ошибка") + ")";
+  return "<tr><td>" + head + "<br>" + tail + "</td></tr>";
+}
+function ncCheburSummary(d){
+  const sm = d.chebur_summary || {};
+  if (sm.blocked) return "❌ <b>В списках: " + sm.blocked + "</b> · ✅ чисто: " + (sm.ok || 0) + " · ❔ нет данных: " + (sm.unknown || 0) + " · ⚠️ ошибок: " + (sm.error || 0);
+  return "✅ В списках никого нет · чисто: " + (sm.ok || 0) + " · ❔ нет данных: " + (sm.unknown || 0) + " · ⚠️ ошибок: " + (sm.error || 0);
+}
+function renderNetcheckResult(d){
+  let h = "<h3>🌐 Проверка операторов</h3>";
+  if (d.checked_at) h += '<p class="sub"><i>Проверено ' + esc(d.checked_at) + " МСК</i></p>";
+  h += "<h3>🏠 Порты хостов с домашних сетей (q2ip)</h3>";
+  if (!d.q2) h += "<p>⚠️ q2ip недоступен — проверка портов в этот раз не удалась.</p>";
+  else {
+    h += '<div class="tblwrap"><table><tbody>';
+    d.q2.forEach(function(r){ h += ncQ2Row(r); });
+    h += "</tbody></table></div><p>" + ncQ2Summary(d) + "</p>";
+  }
+  h += "<h3>🛡 Списки блокировок (Cheburcheck)</h3>";
+  if (!d.chebur) h += "<p>⚠️ Cheburcheck недоступен — статус по спискам в этот раз не проверен.</p>";
+  else {
+    h += '<div class="tblwrap"><table><tbody>';
+    d.chebur.forEach(function(r){ h += ncCheburRow(r); });
+    h += "</tbody></table></div><p>" + ncCheburSummary(d) + "</p>";
+  }
+  return h;
+}
 $("btn-netcheck").onclick = withSpin($("btn-netcheck"), async function(){
   const r = await postConfirm("/netcheck/run", {});
   if (r.status !== 200) { renderOut("netcheck-out", r.data); return; }
-  const d = r.data, sm = d.summary || {};
-  let h = '<p>Итого проверок: <b>' + (sm.total || 0) + "</b> · доступно: <b>" + (sm.ok || 0) + "</b> · заблокировано: <b>" + (sm.blocked || 0) + "</b> · нет пробы: <b>" + (sm.no_probe || 0) + "</b> · ошибок: <b>" + (sm.errors || 0) + "</b></p>";
-  const bo = d.by_operator || {};
-  const boKeys = Object.keys(bo);
-  if (boKeys.length) {
-    h += '<h3>По операторам</h3><p>' + boKeys.map(function(k){ return esc(k) + " " + esc(bo[k]); }).join(" · ") + "</p>";
-  }
-  const res = d.results || [];
-  if (res.length) {
-    h += '<div class="tblwrap"><table><thead><tr><th>Домен</th><th>Оператор</th><th>Состояние</th></tr></thead><tbody>';
-    res.forEach(function(row){
-      const ops = row.operators || {};
-      Object.keys(ops).forEach(function(op){
-        const st = NC_STATE[(ops[op] || {}).state] || ["info", (ops[op] || {}).state || "—"];
-        h += '<tr><td class="mono">' + esc(row.domain || row.label || "") + "</td><td>" + esc(op) + '</td><td><span class="pill ' + st[0] + '">' + st[1] + "</span></td></tr>";
-      });
-      if (row.error) h += '<tr><td class="mono">' + esc(row.domain || "") + '</td><td colspan="2">' + esc(row.error) + "</td></tr>";
-    });
-    h += "</tbody></table></div>";
-  }
-  $("netcheck-out").innerHTML = h;
+  $("netcheck-out").innerHTML = renderNetcheckResult(r.data || {});
 });
 async function loadSite(){
   const r = await api("/site");

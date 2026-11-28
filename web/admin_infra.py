@@ -31,7 +31,6 @@ from features import fraud as fraud_mod
 from features import staff as staff_mod
 from handlers import morning as morning_mod
 from handlers import netcheck as netcheck_mod
-from services import globalping as gp_mod
 from services import panel as panel_mod
 from services import panel_tags as tags_mod
 from services import remnawave as rw_mod
@@ -1246,24 +1245,25 @@ async def morning_run_now(request):
 # ── Проверка операторов ──────────────────────────────────────────────────────
 
 async def netcheck_get(request):
+    """Настройки проверки операторов — только домены, как в ТГ
+    (handle_netcheck_settings): операторы больше не настраиваются,
+    IP прямых хостов проверяются всегда. selected_operators
+    возвращается только чтобы фронт переслал сохранённое значение
+    при PATCH (утренняя сводка Globalping его ещё читает)."""
     try:
         await _require_actor(request)
     except Exception:
         return _json_error("no_session", 401)
-    domains, operators = netcheck_mod.get_netcheck_selection()
+    domains, _operators = netcheck_mod.get_netcheck_selection()
     from config import load_config
     cfg = load_config()
     net_cfg = cfg.get("netcheck") or {}
-    import services.globalping as gp
+    import services.cheburcheck as cc_mod
     return web.json_response({
         "domains": [{"label": label, "domain": domain}
                     for label, domain in domains],
-        "operators": [{"label": label, "asns": asns}
-                      for label, asns in operators],
         "all_domains": [{"label": label, "domain": domain}
-                        for label, domain in gp.TARGETS],
-        "all_operators": [{"label": label, "asns": asns}
-                          for label, asns in gp.OPERATORS],
+                        for label, domain in cc_mod.TARGETS],
         "selected_domains": list(net_cfg.get("domains") or []),
         "selected_operators": list(net_cfg.get("operators") or []),
         "netcheck_days": net_cfg.get("netcheck_days"),
@@ -1364,25 +1364,55 @@ async def links_reset(request):
 
 
 async def netcheck_run(request):
+    """Проверка операторов — два слоя, как handle_netcheck_run в ТГ.
+
+    q2ip: TCP-порты прямых хостов с резидентных сетей РФ;
+    Cheburcheck: выбранные домены + IP прямых хостов по спискам РКН.
+    Слой упал — второй всё равно показывается; оба упали — 502.
+    Globalping здесь больше не вызывается: ТГ-экран перестроен на
+    эти два слоя (2026-11-28); утренняя сводка по-прежнему на
+    Globalping (handlers/morning.py — код бота, не трогается).
+    """
     actor, err = await _require_mutation(request)
     if err is not None:
         return err
-    domains, operators = netcheck_mod.get_netcheck_selection()
+    domains, _operators = netcheck_mod.get_netcheck_selection()
+    import services.cheburcheck as cc_mod
+    import services.q2ip as q2_mod
+    q2res = chebur = None
     try:
-        results = await gp_mod.check_all(domains, operators)
+        q2res = await q2_mod.check_all()
     except Exception as ex:
-        logging.error("админка: netcheck: %s", ex)
+        logging.error("админка: netcheck q2ip: %s", ex)
+    try:
+        chebur = await cc_mod.check_all(domains)
+    except Exception as ex:
+        logging.error("админка: netcheck cheburcheck: %s", ex)
+    if q2res is None and chebur is None:
         return _json_error("netcheck_failed", 502)
-    summary = gp_mod.summarize(results)
-    await _audit(actor, "netcheck_run",
-                 f"domains={len(results)} ok={summary[0]} blocked={summary[1]}")
-    return web.json_response({"ok": True, "results": results,
-                              "summary": {"ok": summary[0],
-                                          "blocked": summary[1],
-                                          "no_probe": summary[2],
-                                          "errors": summary[3],
-                                          "total": sum(summary)},
-                              "by_operator": gp_mod.summarize_operators(results)})
+    q2_sum = q2_mod.summarize(q2res) if q2res is not None else None
+    cc_sum = cc_mod.summarize(chebur) if chebur is not None else None
+    await _audit(
+        actor, "netcheck_run",
+        "q2ip ok={} blocked={}; chebur ok={} blocked={}".format(
+            q2_sum[0] if q2_sum else "-",
+            q2_sum[2] if q2_sum else "-",
+            cc_sum[0] if cc_sum else "-",
+            cc_sum[1] if cc_sum else "-"))
+    from zoneinfo import ZoneInfo
+    checked_at = datetime.now(ZoneInfo("Europe/Moscow")).strftime("%d.%m %H:%M")
+    return web.json_response({
+        "ok": True,
+        "q2": q2res,
+        "q2_summary": ({"ok": q2_sum[0], "partial": q2_sum[1],
+                        "blocked": q2_sum[2], "down": q2_sum[3],
+                        "error": q2_sum[4]} if q2_sum is not None else None),
+        "chebur": chebur,
+        "chebur_summary": ({"ok": cc_sum[0], "blocked": cc_sum[1],
+                            "unknown": cc_sum[2], "error": cc_sum[3]}
+                           if cc_sum is not None else None),
+        "checked_at": checked_at,
+    })
 
 
 # ── Сайт ─────────────────────────────────────────────────────────────────────
