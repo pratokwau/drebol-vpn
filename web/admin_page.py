@@ -599,7 +599,18 @@ label.chk input{width:auto;margin:0}
           <div class="btnrow"><button id="btn-pr-add">Создать промокод</button><button id="btn-pr-find" class="ghost">Найти по коду</button></div>
           <input id="pr-count" type="number" placeholder="сколько кодов сгенерировать пачкой (награда — та же, что выше)">
           <div class="btnrow"><button id="btn-pr-batch" class="ghost">Сгенерировать пачку</button></div>
+          <div class="btnrow" id="promos-tabs" style="flex-wrap:wrap"></div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+            <input id="promos-q" placeholder="Найти код: часть кода" style="flex:1;min-width:180px">
+            <button id="btn-promos-search">🔍 Найти</button>
+            <button id="btn-promos-search-clear" class="ghost hidden">✕ Сбросить поиск</button>
+          </div>
           <div id="promos-out"></div>
+          <div class="btnrow" style="margin-top:10px;align-items:center">
+            <button id="btn-promos-prev" class="ghost">← Назад</button>
+            <span class="mut" id="promos-page-label"></span>
+            <button id="btn-promos-next" class="ghost">Вперёд →</button>
+          </div>
         </div>
         <div class="card"><h2>🎁 Выдать промокод</h2><p class="sub">Личный код для одного человека: действует 14 дней, одно применение, работает только у него. Бот сразу отправит ему код сообщением. Награда — как в ТГ: пресеты или своя величина («35» — скидка 35%, «10 дней» — дни в подарок).</p>
           <input id="give-target" placeholder="TG ID или @username">
@@ -3750,30 +3761,82 @@ $("btn-ch-sign-del").onclick = withSpin($("btn-ch-sign-del"), async function(){
   else $("ch-sign-out").textContent = "Ошибка: " + (r.data.error || r.status);
 });
 /* --- Промокоды: список + редактор --- */
-let promosLoaded = false;
-async function loadPromos(){
-  let r;
-  try { r = await api("/promos"); }
-  catch(e) { $("promos-out").innerHTML = '<p class="err">Ошибка загрузки</p>'; return; }
-  if (r.status !== 200) { renderOut("promos-out", r.data); return; }
-  const items = r.data.promos || [];
-  if (!items.length) { $("promos-out").innerHTML = '<div class="empty"><span class="big">🔍</span>Промокодов нет</div>'; return; }
-  let h = '<div class="tblwrap"><table><thead><tr><th>Код</th><th>Скидка</th><th>Использовано</th><th>Истекает</th><th>Статус</th></tr></thead><tbody>';
-  items.forEach(function(it){
-    const used = (it.uses || 0) + (it.max_uses ? " / " + it.max_uses : "");
-    let st;
-    if (!it.active) st = statusPill("disabled", "Выключен");
-    else if (it.max_uses && (it.uses || 0) >= it.max_uses) st = statusPill("warning", "Исчерпан");
-    else if (it.expires_at && !isNaN(new Date(it.expires_at).getTime()) && new Date(it.expires_at).getTime() < Date.now()) st = statusPill("warning", "Истёк");
-    else st = statusPill("active", "Активен");
-    h += '<tr data-promo-code="' + esc(it.code) + '"><td><span class="mono">' + esc(it.code) + '</span></td><td class="num">' + (it.percent || 0) + '%</td><td class="num">' + used + '</td><td><span class="mono">' + fmtDate(it.expires_at) + '</span></td><td>' + st + '</td></tr>';
-  });
+/* Паритет с ТГ (features/promos.py handle_promo_menu/handle_promo_list/
+   handle_promo_search): вкладки 🌍 Общие / 🎯 Личные / 🪦 Мёртвые / 📋 Все
+   со счётчиками promo_tab_counts, пагинация по 10, подстроковый поиск
+   find_promos (до 20 строк). Награда — как reward_label в ТГ. */
+let promosLoaded = false, promoTab = "all", promoPage = 1, promoTotalPages = 1, promoQuery = "";
+const PROMO_TABS = {all: ["📋", "Все"], common: ["🌍", "Общие"], personal: ["🎯", "Личные"], dead: ["🪦", "Мёртвые"]};
+function promoRewardText(it){
+  return it.kind === "days" ? "+" + (it.days || 0) + " дн." : "−" + (it.percent || 0) + "%";
+}
+function promoRowHtml(it){
+  const used = (it.uses || 0) + (it.max_uses ? " / " + it.max_uses : "");
+  let st;
+  if (!it.active) st = statusPill("disabled", "Выключен");
+  else if (it.max_uses && (it.uses || 0) >= it.max_uses) st = statusPill("warning", "Исчерпан");
+  else if (it.expires_at && !isNaN(new Date(it.expires_at).getTime()) && new Date(it.expires_at).getTime() < Date.now()) st = statusPill("warning", "Истёк");
+  else st = statusPill("active", "Активен");
+  const who = it.owner_tg_id ? "🎯 " : (it.first_only ? "🆕 " : "");
+  return '<tr data-promo-code="' + esc(it.code) + '"><td><span class="mono">' + who + esc(it.code) + '</span></td><td class="num">' + promoRewardText(it) + '</td><td class="num">' + used + '</td><td><span class="mono">' + fmtDate(it.expires_at) + '</span></td><td>' + st + '</td></tr>';
+}
+function renderPromosTable(items, head){
+  let h = (head || "") + '<div class="tblwrap"><table><thead><tr><th>Код</th><th>Награда</th><th>Использовано</th><th>Истекает</th><th>Статус</th></tr></thead><tbody>';
+  items.forEach(function(it){ h += promoRowHtml(it); });
   $("promos-out").innerHTML = h + '</tbody></table></div>';
   $("promos-out").querySelectorAll("tr[data-promo-code]").forEach(function(tr){
     tr.onclick = function(){ openPromoEditor(tr.dataset.promoCode); };
   });
 }
-$("btn-promos").onclick = function(){ loadPromos(); };
+function renderPromosTabs(counts){
+  $("promos-tabs").innerHTML = Object.keys(PROMO_TABS).map(function(k){
+    const c = counts ? counts[k] : null;
+    return '<button class="ghost' + (k === promoTab && !promoQuery ? " active" : "") + '" data-promo-tab="' + k + '">' + PROMO_TABS[k][0] + " " + PROMO_TABS[k][1] + (c == null ? "" : " · " + c) + "</button>";
+  }).join("");
+}
+async function loadPromos(page){
+  if (page == null) page = promoPage;
+  let r;
+  try {
+    if (promoQuery) r = await api("/promos/find?q=" + encodeURIComponent(promoQuery));
+    else r = await api("/promos?tab=" + promoTab + "&page=" + page);
+  } catch(e) { $("promos-out").innerHTML = '<p class="err">Ошибка загрузки</p>'; return; }
+  if (r.status !== 200) { renderOut("promos-out", r.data); return; }
+  const items = r.data.promos || [];
+  if (promoQuery) {
+    show("btn-promos-search-clear", true);
+    $("promos-page-label").textContent = "";
+    show("btn-promos-prev", false); show("btn-promos-next", false);
+    if (!items.length) { $("promos-out").innerHTML = '<div class="empty"><span class="big">🔍</span>Ничего не нашёл · запрос: ' + esc(promoQuery) + '</div>'; return; }
+    renderPromosTable(items, '<p class="mut">🔍 Нашёл: ' + items.length + ' · запрос: <span class="mono">' + esc(promoQuery) + '</span></p>');
+    return;
+  }
+  renderPromosTabs(r.data.counts || null);
+  promoPage = r.data.page || page; promoTotalPages = r.data.pages || 1;
+  if (promoPage > promoTotalPages && promoTotalPages >= 1) { loadPromos(promoTotalPages); return; }
+  $("promos-page-label").textContent = "Страница " + promoPage + " из " + promoTotalPages;
+  show("btn-promos-prev", promoPage > 1); show("btn-promos-next", promoPage < promoTotalPages);
+  if (!items.length) { $("promos-out").innerHTML = '<div class="empty"><span class="big">🔍</span>Промокодов нет</div>'; return; }
+  renderPromosTable(items);
+}
+$("btn-promos").onclick = function(){ promoTab = "all"; promoPage = 1; promoQuery = ""; $("promos-q").value = ""; show("btn-promos-search-clear", false); loadPromos(1); };
+$("promos-tabs").addEventListener("click", function(e){
+  const b = e.target.closest("button[data-promo-tab]");
+  if (!b) return;
+  promoTab = b.dataset.promoTab; promoQuery = ""; $("promos-q").value = ""; show("btn-promos-search-clear", false);
+  loadPromos(1);
+});
+function promoSearch(){
+  const q = $("promos-q").value.trim();
+  if (!q) { toast("Введи часть кода для поиска", "err"); return; }
+  promoQuery = q;
+  loadPromos(1);
+}
+$("btn-promos-search").onclick = promoSearch;
+$("promos-q").addEventListener("keydown", function(e){ if (e.key === "Enter") promoSearch(); });
+$("btn-promos-search-clear").onclick = function(){ promoQuery = ""; $("promos-q").value = ""; show("btn-promos-search-clear", false); loadPromos(1); };
+$("btn-promos-prev").onclick = function(){ if (promoPage > 1) loadPromos(promoPage - 1); };
+$("btn-promos-next").onclick = function(){ if (promoPage < promoTotalPages) loadPromos(promoPage + 1); };
 document.querySelector('[data-nav="promos"]').addEventListener("click", function(){
   if (!promosLoaded) { promosLoaded = true; loadPromos(); }
   loadGiveMeta();

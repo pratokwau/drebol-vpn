@@ -784,7 +784,7 @@ async def tariff_delete(request):
 
 async def promos_list(request):
     from aiohttp import web
-    from paidsub.storage import list_promos_page
+    from paidsub.storage import list_promos_page, promo_tab_counts
     _, err = await _actor_or_401(request)
     if err is not None:
         return err
@@ -798,7 +798,8 @@ async def promos_list(request):
     rows, pages, total = await list_promos_page(tab, page, 10)
     return web.json_response({"promos": [_promo_list_row(r) for r in rows],
                               "page": page, "pages": pages, "total": total,
-                              "tab": tab})
+                              "tab": tab,
+                              "counts": await promo_tab_counts()})
 
 
 async def promo_create(request):
