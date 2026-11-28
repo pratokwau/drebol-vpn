@@ -810,6 +810,7 @@ _ADMIN_LABELS = {
     "panel_profile_inbound_edit": "✏️ Изменил инбаунд профиля",
     "panel_settings": "⚙️ Настройки панели", "panel_settings_test": "🔌 Проверка панели",
     "links_update": "🔗 Основные ссылки",
+    "links_reset": "🧹 Сбросил правки основных ссылок",
     "panel_sync": "🔄 Синхронизация с панелью", "panel_sync_settings": "🔄 Настройки синхронизации",
     "panel_names_sync": "👤 Ники и юзернеймы в панели", "admin_subs_names_sync": "👤 Ники админских в панели",
     "panel_tags_apply": "🏷 Применил теги всем",
@@ -1330,6 +1331,36 @@ async def links_patch(request):
     atomic_update(_apply)
     await _audit(actor, "links_update", ", ".join(sorted(clean)) or "-")
     return web.json_response({"ok": True, "overrides": clean})
+
+
+async def links_reset(request):
+    """Сбросить все ручные правки основных ссылок — паритет с ТГ
+    (services/remnawave.py handle_rw_links_reset: cfg["main_links"] = {}).
+    С подтверждением, как сброс текстов сайта (site_texts_reset)."""
+    actor, err = await _require_mutation(request)
+    if err is not None:
+        return err
+    body = await _json_body(request)
+    token = str(body.get("confirm_token") or "")
+    if not token:
+        return confirm_needed_response(
+            issue_confirm(
+                actor, "links_reset", {},
+                "Сбросить все ручные правки основных ссылок? "
+                "Значения вернутся к автоматическим."),
+            "Сбросить все ручные правки основных ссылок? "
+            "Значения вернутся к автоматическим.")
+    payload = take_confirm(actor, token, "links_reset")
+    if payload is None:
+        return _json_error("bad_confirm", 403)
+    from config import atomic_update
+
+    def _clear(cfg):
+        cfg["main_links"] = {}
+
+    atomic_update(_clear)
+    await _audit(actor, "links_reset", "")
+    return web.json_response({"ok": True, "overrides": {}})
 
 
 async def netcheck_run(request):
@@ -4724,6 +4755,7 @@ def register(app) -> None:
     app.router.add_post("/netcheck/run", netcheck_run)
     app.router.add_get("/links", links_get)
     app.router.add_patch("/links", links_patch)
+    app.router.add_post("/links/reset", links_reset)
     app.router.add_get("/site", site_get)
     app.router.add_patch("/site/settings", site_settings_patch)
     app.router.add_post("/site/cert", site_cert)

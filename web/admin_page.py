@@ -1693,7 +1693,7 @@ async function openUserEditor(tgId, forceProfile){
     h += '</tbody></table></div>';
   }
   h += '<h3>📜 Активность</h3><p class="sub">Что человек делал в боте — те же вкладки, что «📜 Его действия» в ТГ. Нажми на строку, чтобы открыть подробности записи.</p><div class="btnrow" id="user-act-tabs" style="flex-wrap:wrap"></div><div id="user-act-out"></div>'
-     + '<div class="btnrow" style="margin-top:8px;align-items:center"><button id="btn-user-act-prev" class="ghost">← Назад</button><span class="mut" id="user-act-page-label"></span><button id="btn-user-act-next" class="ghost">Вперёд →</button></div>';
+     + '<div class="btnrow" style="margin-top:8px;align-items:center"><button id="btn-user-act-prev" class="ghost">← Назад</button><span class="mut" id="user-act-page-label"></span><button id="btn-user-act-next" class="ghost">Вперёд →</button><button id="btn-user-act-csv" class="ghost">⬇️ CSV</button></div>';
   $("drawer-body").innerHTML = h;
   $("drawer-foot").innerHTML = '<button class="ghost" id="ed-user-dm">Написать</button><button class="ghost" id="ed-user-gift">Подарить подписку</button><button class="ghost" id="ed-user-promo">🎁 Промокод</button>' + (d.subscription ? '<button class="ghost" id="ed-user-sub">Открыть подписку</button>' : "");
   $("ed-user-dm").onclick = function(){ closeDrawer(); showSection("users"); $("dm-id").value = tgId; $("dm-text").focus(); window.scrollTo(0, 0); };
@@ -4276,7 +4276,7 @@ async function openLinksDrawer(){
       + (shown ? '<button class="ghost" data-copy="' + esc(shown) + '">Копировать</button><a class="ghost btnlike" href="' + esc(shown) + '" target="_blank" rel="noopener">Открыть</a>' : "")
       + (ov[k] ? ' <span class="pill warn">правка</span>' : ' <span class="pill info">авто</span>') + "</div>";
   });
-  h += '<div class="btnrow"><button id="ml-save">Сохранить правки</button></div><div id="ml-out"></div>';
+  h += '<div class="btnrow"><button id="ml-save">Сохранить правки</button>' + (Object.keys(ov).length ? '<button id="ml-reset" class="ghost">🧹 Сбросить все правки</button>' : "") + '</div><div id="ml-out"></div>';
   const rp = await api("/panel");
   let nodes = (rp.status === 200 && rp.data && rp.data.nodes) || [];
   if (nodes && !Array.isArray(nodes)) nodes = nodes.nodes || nodes.response || [];
@@ -4316,6 +4316,12 @@ async function openLinksDrawer(){
     const r = await api("/links", {method: "PATCH", headers: {"X-CSRF-Token": csrf()}, body: JSON.stringify(body)});
     if (r.status === 200) { toast("Ссылки сохранены", "ok"); openLinksDrawer(); }
     else toast("Ошибка: " + ((r.data && r.data.error) || r.status), "err");
+  });
+  const mlReset = $("ml-reset");
+  if (mlReset) mlReset.onclick = withSpin(mlReset, async function(){
+    const r = await postConfirm("/links/reset", {});
+    if (r.status === 200) { toast("Правки сброшены", "ok"); openLinksDrawer(); }
+    else if (r.status !== 0) toast("Ошибка: " + ((r.data && r.data.error) || r.status), "err");
   });
 }
 $("btn-links-panel").onclick = openLinksDrawer;
@@ -4751,6 +4757,7 @@ $("drawer-body").addEventListener("click", function(e){
   if (tab) { loadUserActivity(userActTg, tab.dataset.userActTab, 1); return; }
   if (e.target.closest("#btn-user-act-prev")) { if (userActPage > 1) loadUserActivity(userActTg, userActScope, userActPage - 1); return; }
   if (e.target.closest("#btn-user-act-next")) { if (userActPage < userActPages) loadUserActivity(userActTg, userActScope, userActPage + 1); return; }
+  if (e.target.closest("#btn-user-act-csv")) { downloadCsv("/users/" + userActTg + "/activity/export?scope=" + userActScope); return; }
   const tr = e.target.closest("tr[data-user-act-id]");
   if (tr) openLogEntry(parseInt(tr.dataset.userActId, 10), tr.dataset.userActEp);
 });

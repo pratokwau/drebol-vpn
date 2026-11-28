@@ -345,6 +345,22 @@ async def user_profile(request):
 USER_ACTIVITY_SCOPES = ("all", "important", "subs")
 
 
+async def _user_activity_raw(tg_id, scope, page, per_page):
+    """Сырые строки активности пользователя — та же выборка, что карточка
+    (user_activity) и CSV-выгрузка (user_activity_export). Возвращает
+    (rows, pages); строки — 7-кортежи (id, tg_id, action, details, time,
+    first_name, username), как list_activity; для scope=subs строки
+    get_user_history дополняются пустыми именем/username."""
+    if scope == "subs":
+        # Как в ТГ: история подписок живёт отдельно от activity_log.
+        from paidsub.storage import get_user_history
+        rows, pgs = await get_user_history(tg_id, page, per_page)
+        return [(r[0], r[1], r[2], r[3], r[4], "", "") for r in rows], pgs
+    from core.database import list_activity
+    key = f"user_important:{tg_id}" if scope == "important" else f"user:{tg_id}"
+    return await list_activity(key, page, per_page)
+
+
 async def user_activity(request):
     from aiohttp import web
     try:
@@ -365,15 +381,9 @@ async def user_activity(request):
     from web.admin_infra import _activity_row, _history_row
 
     async def _fetch(pg):
+        rows, pgs = await _user_activity_raw(tg_id, scope, pg, 15)
         if scope == "subs":
-            # Как в ТГ: история подписок живёт отдельно от activity_log.
-            from paidsub.storage import get_user_history
-            rows, pgs = await get_user_history(tg_id, pg, 15)
-            return [_history_row((r[0], r[1], r[2], r[3], r[4], "", ""))
-                    for r in rows], pgs
-        from core.database import list_activity
-        key = f"user_important:{tg_id}" if scope == "important" else f"user:{tg_id}"
-        rows, pgs = await list_activity(key, pg, 15)
+            return [_history_row(r) for r in rows], pgs
         return [_activity_row(r) for r in rows], pgs
 
     out, pages = await _fetch(page)
@@ -383,6 +393,46 @@ async def user_activity(request):
         out, pages = await _fetch(page)
     return web.json_response({"activity": out, "page": page,
                               "pages": pages, "scope": scope})
+
+
+async def user_activity_export(request):
+    """CSV активности пользователя — паритет с ТГ-выгрузкой «👤 По человеку…»
+    (handlers/control.py _build_export("user", tg_id)): те же строки текущей
+    вкладки, те же колонки (time, user_id, name, action, details) через тот
+    же _export_rows_to_csv, что в ТГ-выгрузке и в веб-logs_export. Сверх
+    EXPORT_MAX_ROWS — 409 too_large с точным total, как в users_export,
+    а не обрезанный молча файл."""
+    from aiohttp import web
+    try:
+        await _require_actor(request)
+    except Exception:
+        return web.json_response({"error": "no_session"}, status=401)
+    try:
+        tg_id = int(request.match_info["tg_id"])
+    except (KeyError, ValueError):
+        return web.json_response({"error": "bad_id"}, status=400)
+    scope = request.query.get("scope") or "all"
+    if scope not in USER_ACTIVITY_SCOPES:
+        return web.json_response({"error": "bad_scope"}, status=400)
+    from datetime import date
+    from handlers.control import EXPORT_MAX_ROWS, _export_rows_to_csv
+    from web.admin_infra import _scrub
+    rows, _pages = await _user_activity_raw(tg_id, scope, 1,
+                                            EXPORT_MAX_ROWS + 1)
+    if len(rows) > EXPORT_MAX_ROWS:
+        # Точный total — отдельным дешёвым запросом: per_page=1 → pages == total.
+        _probe, total_pages = await _user_activity_raw(tg_id, scope, 1, 1)
+        total = total_pages if total_pages > 1 else len(_probe)
+        return web.json_response(
+            {"error": "too_large", "total": total,
+             "max": EXPORT_MAX_ROWS}, status=409)
+    blob = _export_rows_to_csv(rows, "activity")
+    text = _scrub(blob.decode("utf-8", "replace"))
+    fname = (f"drebol-logs-user-{tg_id}-{scope}-"
+             f"{date.today().isoformat()}.csv")
+    return web.Response(
+        text=text, content_type="text/csv", charset="utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{fname}"'})
 
 
 # ── DM и подарок ───────────────────────────────────────────────────────────
@@ -2327,6 +2377,7 @@ def register(app) -> None:
     app.router.add_get("/users/export", users_export)
     app.router.add_get("/users/{tg_id}", user_profile)
     app.router.add_get("/users/{tg_id}/activity", user_activity)
+    app.router.add_get("/users/{tg_id}/activity/export", user_activity_export)
     app.router.add_post("/users/{tg_id}/dm", user_dm)
     app.router.add_post("/users/{tg_id}/gift", user_gift)
     # Статические пути — ДО шаблонов {sub_id}, иначе aiohttp отдаст
