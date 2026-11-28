@@ -198,29 +198,6 @@ async def _netcheck_section(cfg: dict) -> tuple[str | None, bool]:
     except Exception as exc:
         lines.append(f"🏠 Порты хостов (q2ip): ❌ не удалось проверить: "
                      f"<code>{exc}</code>")
-    # GhostMesh — доступность из российских сетей (главный сигнал)
-    try:
-        import services.ghostmesh as gm
-        gres = await gm.check_all(domains)
-        g_ok, g_partial, g_blocked, g_error = gm.summarize(gres)
-        lines.append(f"🌐 Проверка операторов (GhostMesh): "
-                     f"доступно {g_ok} из {len(gres)}")
-        gproblems = [f"{r['label']} ({r['shown']}): нет связи у "
-                     f"{r['failed']} из {r['total']} проб"
-                     for r in gres if r.get("state") == "blocked"]
-        gproblems += [f"{r['label']} ({r['shown']}): частично, "
-                      f"нет связи у {r['failed']} из {r['total']}"
-                      for r in gres if r.get("state") == "partial"]
-        if gproblems:
-            lines.append("🔴 <b>Проблемы доступности:</b> "
-                         + "; ".join(gproblems))
-        elif g_error:
-            lines.append(f"⚠️ GhostMesh: не проверено целей: {g_error}")
-        else:
-            lines.append("✅ Все цели доступны из России.")
-    except Exception as exc:
-        lines.append(f"🌐 Проверка операторов (GhostMesh): "
-                     f"❌ не удалось проверить: <code>{exc}</code>")
     # Cheburcheck — списки блокировок РКН
     try:
         import services.cheburcheck as cc
