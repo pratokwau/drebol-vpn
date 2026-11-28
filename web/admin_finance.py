@@ -1027,6 +1027,32 @@ async def promo_give_meta(request):
         "valid_days": VALID_DAYS, "segments": segments})
 
 
+async def promo_give_target(request):
+    """Статус подписки цели выдачи — паритет с ТГ handle_promo_give_for
+    (features/promos.py:166): человек + его подписка ДО выбора награды,
+    чтобы админ видел предупреждение «Подписки нет — подарочные дни
+    начислить будет некуда» до того, как выберет дни в подарок.
+    Только чтение; резолв цели и коды ошибок — те же, что в promo_give."""
+    from aiohttp import web
+    from core.database import format_client
+    from paidsub.storage import get_paid_sub_by_tg_id
+    _, err = await _actor_or_401(request)
+    if err is not None:
+        return err
+    tg_id, user, terr = await _resolve_give_target(
+        request.query.get("target"))
+    if terr:
+        status = 404 if terr == "user_not_found" else 400
+        return web.json_response({"error": terr}, status=status)
+    who = format_client(user[1] if user else None,
+                        user[2] if user else None, tg_id, html=False)
+    sub = await get_paid_sub_by_tg_id(tg_id)
+    return web.json_response({
+        "tg_id": tg_id, "who": who, "has_sub": sub is not None,
+        "sub_status": sub[11] if sub else None,
+        "sub_until": sub[6] if sub else None})
+
+
 async def _resolve_give_target(raw):
     """target из тела → (tg_id, user_row|None, error). TG ID числом —
     как в ТГ: человека может не быть в базе, код всё равно выдаётся
@@ -2135,6 +2161,7 @@ def register(app):
     app.router.add_get("/promos/find", promo_find)
     app.router.add_post("/promos/batch", promo_batch)
     app.router.add_get("/promos/give", promo_give_meta)
+    app.router.add_get("/promos/give/target", promo_give_target)
     app.router.add_post("/promos/give", promo_give)
     app.router.add_post("/promos/segment", promo_segment)
     app.router.add_get("/promos/income", promo_income)

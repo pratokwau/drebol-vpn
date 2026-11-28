@@ -603,6 +603,8 @@ label.chk input{width:auto;margin:0}
         </div>
         <div class="card"><h2>🎁 Выдать промокод</h2><p class="sub">Личный код для одного человека: действует 14 дней, одно применение, работает только у него. Бот сразу отправит ему код сообщением. Награда — как в ТГ: пресеты или своя величина («35» — скидка 35%, «10 дней» — дни в подарок).</p>
           <input id="give-target" placeholder="TG ID или @username">
+          <div class="btnrow"><button id="btn-give-target" class="ghost">🔍 Проверить цель</button></div>
+          <div id="give-target-out"></div>
           <div class="btnrow" id="give-presets" style="flex-wrap:wrap"></div>
           <input id="give-custom" placeholder="своя величина: 35 или 10 дней (необязательно)">
           <div class="btnrow"><button id="btn-give">Выдать промокод</button></div>
@@ -1698,7 +1700,7 @@ async function openUserEditor(tgId, forceProfile){
   $("drawer-foot").innerHTML = '<button class="ghost" id="ed-user-dm">Написать</button><button class="ghost" id="ed-user-gift">Подарить подписку</button><button class="ghost" id="ed-user-promo">🎁 Промокод</button>' + (d.subscription ? '<button class="ghost" id="ed-user-sub">Открыть подписку</button>' : "");
   $("ed-user-dm").onclick = function(){ closeDrawer(); showSection("users"); $("dm-id").value = tgId; $("dm-text").focus(); window.scrollTo(0, 0); };
   $("ed-user-gift").onclick = function(){ closeDrawer(); showSection("users"); $("gift-tg").value = tgId; $("gift-amount").focus(); window.scrollTo(0, 0); };
-  $("ed-user-promo").onclick = function(){ closeDrawer(); showSection("promos"); loadGiveMeta(); $("give-target").value = tgId; $("give-target").focus(); window.scrollTo(0, 0); };
+  $("ed-user-promo").onclick = function(){ closeDrawer(); showSection("promos"); loadGiveMeta(); $("give-target").value = tgId; checkGiveTarget(); $("give-target").focus(); window.scrollTo(0, 0); };
   const sb = $("ed-user-sub");
   if (sb) sb.onclick = function(){ openSubEditor(d.subscription.id); };
   loadUserActivity(tgId, "all", 1);
@@ -2422,7 +2424,7 @@ function renderSubEditor(data){
     if (msg) msg.textContent = t[(r.data && r.data.error) || ""] || ("Ошибка: " + ((r.data && r.data.error) || r.status));
   });
   const ep = $("ed-promo");
-  if (ep) ep.onclick = function(){ closeDrawer(); showSection("promos"); loadGiveMeta(); $("give-target").value = s.tg_id; $("give-target").focus(); window.scrollTo(0, 0); };
+  if (ep) ep.onclick = function(){ closeDrawer(); showSection("promos"); loadGiveMeta(); $("give-target").value = s.tg_id; checkGiveTarget(); $("give-target").focus(); window.scrollTo(0, 0); };
   const eb = $("ed-bl");
   if (eb) eb.onclick = function(){ closeDrawer(); showSection("users"); $("bl-tg").value = s.tg_id; $("bl-tg").focus(); window.scrollTo(0, 0); };
   const ea = $("ed-activity");
@@ -3854,6 +3856,33 @@ async function loadGiveMeta(){
   segPicker = makeRewardPicker("seg-presets", "seg-custom", giveMeta.presets || []);
   return giveMeta;
 }
+/* Статус подписки цели — паритет с ТГ handle_promo_give_for: виден до
+   выбора награды, а не только в confirm-диалоге выдачи. */
+function renderGiveTarget(d){
+  let s = "<p>👤 " + esc(d.who || ("id" + d.tg_id)) + "</p>";
+  if (d.has_sub) {
+    const st = {active: "🟢 активна", expired: "🔴 истекла"}[d.sub_status] || esc(d.sub_status || "");
+    s += "<p>💳 Подписка: <b>" + st + "</b>" + (d.sub_until ? " · до " + esc(d.sub_until) : "") + "</p>";
+  } else {
+    s += '<p><span class="pill warn">💳 Подписки нет — подарочные дни начислить будет некуда</span></p>';
+  }
+  return s;
+}
+async function checkGiveTarget(){
+  const target = $("give-target").value.trim();
+  if (!target) { $("give-target-out").innerHTML = ""; return null; }
+  let r;
+  try { r = await api("/promos/give/target?target=" + encodeURIComponent(target)); }
+  catch(e) { $("give-target-out").innerHTML = '<p class="err">Ошибка проверки</p>'; return null; }
+  if (r.status !== 200) {
+    const t = {user_not_found: "Человек не найден в базе", empty_target: "Укажи TG ID или @username", bad_target: "Неверная цель"};
+    $("give-target-out").innerHTML = '<p class="err">' + esc(t[(r.data && r.data.error) || ""] || ("Ошибка: " + ((r.data && r.data.error) || r.status))) + "</p>";
+    return null;
+  }
+  $("give-target-out").innerHTML = renderGiveTarget(r.data);
+  return r.data;
+}
+$("btn-give-target").onclick = withSpin($("btn-give-target"), checkGiveTarget);
 $("btn-give").onclick = withSpin($("btn-give"), async function(){
   const target = $("give-target").value.trim();
   if (!target) { toast("Укажи TG ID или @username", "err"); return; }
