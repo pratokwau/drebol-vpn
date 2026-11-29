@@ -78,6 +78,41 @@ def _save(key: str, value):
     save_config(cfg)
 
 
+async def _support_hint(update: Update, user) -> None:
+    """Ответ на свободное сообщение юзера без состояния.
+
+    Основной бот на такой текст раньше просто молчал: человек оставался
+    без ответа и не знал, что вопросы решает отдельный бот поддержки.
+    Если диалога в боте поддержки у него ещё нет (темы нет или её завёл
+    админ первым сообщением, origin='admin') — отвечаем короткой
+    подсказкой, снизу — та же приписка, что в core.admin_dm:
+    «Продолжить общение можно в боте поддержки». У кого диалог уже
+    есть — молчим, как раньше: он и так общается с поддержкой.
+    """
+    try:
+        from core.database import get_support_topic_full
+        row = await get_support_topic_full(user.id)
+    except Exception:
+        row = None
+    if row and (row[3] or "user") != "admin":
+        return
+    from core.admin_dm import _footer
+    from handlers.support import support_bot_url
+    from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+    markup = None
+    url = support_bot_url()
+    if url:
+        markup = InlineKeyboardMarkup([[
+            InlineKeyboardButton("🛟 Написать в поддержку", url=url)]])
+    await update.message.reply_text(
+        "🛟 <b>Нужна помощь?</b>\n\n"
+        "Я — бот Drebol VPN: подписка, оплата и настройки живут на "
+        "кнопках меню. А вопросы и проблемы решает поддержка — "
+        "напишите туда, там отвечают люди."
+        + _footer(),
+        parse_mode="HTML", reply_markup=markup)
+
+
 async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     state = context.user_data.get("state")
     user = update.effective_user
@@ -1346,6 +1381,11 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 
+    # ── Свободный текст без состояния ────────────────────────────────────
+    if not is_admin and not helper_input and state is None:
+        await _support_hint(update, user)
+
+
 async def handle_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
     state = context.user_data.get("state")
     user = update.effective_user
@@ -1425,3 +1465,9 @@ async def handle_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
             # фото прислали вместо текста — подпись станет текстом поста
             await accept_photo_with_text(msg, context)
         return
+
+    # ── Свободное медиа юзера без состояния (обычно скриншот ошибки) ─────
+    if not is_admin and state is None:
+        from features.staff import is_helper
+        if not is_helper(user.id):
+            await _support_hint(update, user)
