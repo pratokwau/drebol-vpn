@@ -928,7 +928,13 @@ body.tg-fullscreen .tabs { top:96px; }
    document.getElementById("whoami").textContent = p.user.username ? "@" + p.user.username : "";
    window.LOGIN = p.login || {};
    window.CHANNEL = p.channel || {force_subscribe: false, subscribed: true, channel_url: ""};
+   window.MAINTENANCE = p.maintenance || {maintenance: false, off: [], text: ""};
    var out = [];
+   if (isMaintenance()) {
+     // Техработы — как /start в боте: только их экран, до экрана ЧС.
+     document.getElementById("body").innerHTML = maintenanceHtml();
+     return;
+   }
 
    if (p.blocked) {
      out.push('<div class="card">' + title("lock", "Доступ закрыт") +
@@ -959,7 +965,7 @@ body.tg-fullscreen .tabs { top:96px; }
      out.push(infoCard());
      out.push('<div data-sec="sub"><div class="stack" style="margin-top:6px">' +
               '<button class="btn btn-ghost" type="button" onclick="load(true)">' + ICON.refresh + "Обновить данные</button>" +
-              (p.support_url ? '<a class="btn btn-ghost" href="' + esc(p.support_url) + '">🛟 Поддержка</a>' : "") +
+              (p.support_url && !featureOff("support") ? '<a class="btn btn-ghost" href="' + esc(p.support_url) + '">🛟 Поддержка</a>' : "") +
               '<a class="btn btn-ghost" href="' + botUrl() + '">' +
               ICON.tg + "Открыть бота</a></div></div>");
      document.getElementById("body").innerHTML = '<div class="tabs" id="tabs" role="tablist"></div><div class="breadcrumb" id="breadcrumb"></div>' + out.join("");
@@ -998,8 +1004,8 @@ body.tg-fullscreen .tabs { top:96px; }
               stat(s.devices_limit ? "до " + esc(s.devices_limit) : "∞", "устройств") +
               stat(traffic || "—", s.traffic_limit_gb ? "трафик" : "трафик · безлимит", traffic || "") +
             "</div>" + trafficBar +
-            '<div class="stack" style="margin-top:16px"><button class="btn btn-main" type="button" id="renew-open">' +
-            ICON.card + "Продлить подписку</button></div>" +
+            (featureOff("payments") ? "" : '<div class="stack" style="margin-top:16px"><button class="btn btn-main" type="button" id="renew-open">' +
+            ICON.card + "Продлить подписку</button></div>") +
             "</div></div>");
    if (p.admin_subscription) {
      out.push('<div data-sec="sub">' + adminSubCard(p.admin_subscription) + "</div>");
@@ -1048,7 +1054,10 @@ body.tg-fullscreen .tabs { top:96px; }
               "не отвечает. Нажмите «Обновить данные» чуть позже.</p></div></div>");
    }
 
-   // Подключение: приложение в одно нажатие и ссылка с копированием
+   // Подключение: приложение в одно нажатие и ссылка с копированием.
+   // Выключена функция «Моя подписка» — карточку не показываем вовсе,
+   // как экран my_paid_sub в боте при feature off.
+   if (!featureOff("subscription")) {
    out.push('<div data-sec="sub"><div class="card">' + title("key", "Подключение") +
             '<p class="card-sub">Добавьте подписку в приложение одним нажатием.</p>' +
             '<div class="pair">' +
@@ -1064,6 +1073,7 @@ body.tg-fullscreen .tabs { top:96px; }
             '<p class="card-sub" id="qr-note">Загружаем QR…</p>' +
             '<p class="card-sub" style="margin-top:8px">Наведите камеру второго устройства — подписка добавится сама.</p></div>' +
             "</div></div>");
+   }
 
    // Устройства: каждое можно отключить прямо здесь
    var devList = (p.devices || []).map(function (x) {
@@ -1084,7 +1094,7 @@ body.tg-fullscreen .tabs { top:96px; }
             devBuyBlock(s) + "</div></div>");
 
    // Действия: перевыпуск ключа — как кнопка «Новый ключ» в боте
-   if ((s.status === "active" || s.status === "renewal") && s.enabled) {
+   if ((s.status === "active" || s.status === "renewal") && s.enabled && !featureOff("reissue")) {
      out.push('<div data-sec="sub"><div class="card">' + title("key", "Действия") +
               '<p class="card-sub">Старая ссылка перестанет работать на всех устройствах — ' +
               "пригодится, если она попала в чужие руки.</p>" +
@@ -1102,7 +1112,7 @@ body.tg-fullscreen .tabs { top:96px; }
 
    out.push('<div data-sec="sub"><div class="stack" style="margin-top:6px">' +
             '<button class="btn btn-ghost" type="button" onclick="load(true)">' + ICON.refresh + "Обновить данные</button>" +
-            (p.support_url ? '<a class="btn btn-ghost" href="' + esc(p.support_url) + '">🛟 Поддержка</a>' : "") +
+            (p.support_url && !featureOff("support") ? '<a class="btn btn-ghost" href="' + esc(p.support_url) + '">🛟 Поддержка</a>' : "") +
             '<a class="btn btn-ghost" href="' + botUrl() + '">' +
             ICON.tg + "Открыть бота</a></div></div>");
    document.getElementById("body").innerHTML = '<div class="tabs" id="tabs" role="tablist"></div><div class="breadcrumb" id="breadcrumb"></div>' + out.join("");
@@ -1232,6 +1242,7 @@ body.tg-fullscreen .tabs { top:96px; }
    return '<p class="card-sub">' + lines.join("<br>") + "</p>";
  }
  function referralCard(p) {
+   if (featureOff("referral")) { return ""; }
    if (!p.referral) {
      return '<div class="card">' + title("users", "Приглашайте друзей") +
        '<p class="card-sub">Реферальная программа сейчас недоступна.</p></div>';
@@ -1292,6 +1303,10 @@ body.tg-fullscreen .tabs { top:96px; }
        '<button class="btn btn-ghost" type="button" onclick="devCheckPending(' +
        b.pending.id + ", " + b.pending.amount + ", devPayUrl)\">Проверить оплату</button></div>";
    }
+   if (featureOff("payments")) {
+     if (!b.pending) { html += '<p class="card-sub">⏸ Покупка мест временно недоступна.</p>'; }
+     return html + "</div>";
+   }
    html += '<p class="card-sub">Нужно ещё место? Дополнительное устройство — ' + esc(fmtMoney(b.price)) +
      ", можно докупить ещё " + esc(b.left) + ".</p>" +
      '<div style="display:flex;gap:8px;align-items:stretch">' +
@@ -1343,6 +1358,7 @@ body.tg-fullscreen .tabs { top:96px; }
      .then(function (r) {
        if (r.status !== 200 || !r.data.url) {
          haptic("error");
+         if (mntErr(r, box)) { return; }
          if (r.data && r.data.error === "not_subscribed") {
            if (box) { box.innerHTML = subscribeBox("load", r.data.channel_url); }
            return;
@@ -1436,6 +1452,7 @@ body.tg-fullscreen .tabs { top:96px; }
          api("/api/reissue", {method: "POST", body: "{}"})
            .then(function (r) {
              if (r.status === 200) { toast("Готово — новая ссылка уже в карточке «Подключение»"); haptic(); }
+             else if (r.data && r.data.error === "feature_off") { haptic("error"); toast("⏸ Перевыпуск временно недоступен."); }
              else { haptic("error"); toast("Не получилось — попробуйте позже."); }
              load(true);
            })
@@ -1455,8 +1472,14 @@ body.tg-fullscreen .tabs { top:96px; }
        box.classList.toggle("hide");
        if (opening && !img.getAttribute("src")) {
          fetch(API + "/api/qr", {headers: {"Authorization": "Bearer " + token()}})
-           .then(function (r) { if (!r.ok) { throw new Error("qr"); } return r.blob(); })
-           .then(function (b) { img.src = URL.createObjectURL(b); img.style.display = "inline-block";
+           .then(function (r) {
+             if (r.status === 503) { load(true); return null; }
+             if (!r.ok) { throw new Error("qr"); }
+             return r.blob();
+           })
+           .then(function (b) {
+             if (!b) { return; }
+             img.src = URL.createObjectURL(b); img.style.display = "inline-block";
              var n = document.getElementById("qr-note"); if (n) { n.style.display = "none"; } })
            .catch(function () { box.classList.add("hide"); haptic("error"); toast("Не получилось показать QR — попробуйте позже."); });
        }
@@ -1551,6 +1574,7 @@ body.tg-fullscreen .tabs { top:96px; }
    if (!body) { return; }
    if (needsSubscribe()) { body.innerHTML = subscribeBox("loadRenew"); return; }
    api("/api/renew-options").then(function (r) {
+     if (mntErr(r, body)) { return; }
      if (r.status !== 200 || !r.data.tariffs) {
        body.innerHTML = '<p class="card-sub">Продление сейчас недоступно. ' +
                         "Попробуйте позже или продлите в боте.</p>";
@@ -1609,6 +1633,8 @@ body.tg-fullscreen .tabs { top:96px; }
          loadRenew();
          return;
        }
+       if (r.data && r.data.error === "maintenance") { load(true); return; }
+       if (r.data && r.data.error === "feature_off") { haptic("error"); toast("⏸ Оплата временно недоступна."); return; }
        haptic("error");
        var msg = (r.data && r.data.message)
          ? String(r.data.message).replace(/^❌\s*/, "") : "Промокод не подошёл.";
@@ -1634,6 +1660,7 @@ body.tg-fullscreen .tabs { top:96px; }
    api("/api/renew", {method: "POST", body: JSON.stringify({tariff_id: tariffId})})
      .then(function (r) {
        if (r.status !== 200 || !r.data.url) {
+         if (mntErr(r, body)) { return; }
          if (r.data.error === "not_subscribed") {
            body.innerHTML = subscribeBox("loadRenew", r.data.channel_url);
            return;
@@ -1706,6 +1733,7 @@ body.tg-fullscreen .tabs { top:96px; }
    if (needsSubscribe()) { body.innerHTML = subscribeBox("loadGift"); return; }
    giftTariffs = {}; giftTariff = null; giftRcpt = null; giftPayUrl = "";
    api("/api/gift-options").then(function (r) {
+     if (mntErr(r, body)) { return; }
      if (r.status !== 200 || !r.data.tariffs) {
        body.innerHTML = '<p class="card-sub">Подарок сейчас недоступен. ' +
                         "Попробуйте позже или подарите в боте.</p>";
@@ -1758,6 +1786,7 @@ body.tg-fullscreen .tabs { top:96px; }
    api("/api/gift/resolve", {method: "POST", body: JSON.stringify({target: target})})
      .then(function (r) {
        if (r.status !== 200) {
+         if (mntErr(r, box)) { return; }
          var msg = "Не нашли такого пользователя — проверьте ник и попробуйте ещё раз.";
          if (r.data && r.data.error === "self_gift") { msg = "Себе дарить не нужно — это обычное продление."; }
          else if (r.data && r.data.error === "blocked") { msg = "Этому человеку подарить нельзя — он в чёрном списке сервиса."; }
@@ -1793,6 +1822,7 @@ body.tg-fullscreen .tabs { top:96px; }
    api("/api/gift", {method: "POST", body: JSON.stringify({tariff_id: giftTariff.id, tg_id: giftRcpt.tg_id})})
      .then(function (r) {
        if (r.status !== 200 || !r.data.url) {
+         if (mntErr(r, body)) { return; }
          if (r.data.error === "not_subscribed") {
            body.innerHTML = subscribeBox("loadGift", r.data.channel_url);
            return;
@@ -1897,6 +1927,46 @@ body.tg-fullscreen .tabs { top:96px; }
    });
  }
 
+ // Техработы и выключатели функций — как в боте (core/maintenance.py):
+ // при техработах кабинет показывает только их экран (как /start
+ // в боте), выключенные функции прячут свои кнопки (как _on(key)
+ // на экране my_paid_sub). Серверный гейт — в webapi.
+ var FEATURE_NAMES = {trial: "Выдача пробного периода", subscription: "Моя подписка",
+   payments: "Оплата и продление", reissue: "Перевыпуск ключа",
+   support: "Поддержка", referral: "Рефералы"};
+ function isMaintenance() {
+   var m = window.MAINTENANCE || {};
+   return !!m.maintenance;
+ }
+ function featureOff(key) {
+   var off = (window.MAINTENANCE || {}).off || [];
+   return off.indexOf(key) !== -1;
+ }
+ function maintenanceHtml() {
+   var m = window.MAINTENANCE || {};
+   var text = m.text || "🛠 <b>Идут технические работы</b><blockquote>Бот ненадолго на обслуживании. Уже оплаченные подписки продолжают работать.</blockquote><i>Скоро вернёмся — спасибо за терпение!</i>";
+   return '<div class="card">' + text +
+     '<div class="stack" style="margin-top:14px"><button class="btn btn-main" type="button" onclick="load(true)">🔄 Проверить снова</button></div></div>';
+ }
+ function featureOffHtml(key) {
+   var name = FEATURE_NAMES[key] || "Эта функция";
+   return '<div class="card"><p class="card-sub">⏸ <b style="color:var(--ink)">' + esc(name) + '</b></p>' +
+     '<p class="card-sub">Раздел временно недоступен.</p>' +
+     '<p class="card-sub"><i>Попробуйте чуть позже.</i></p>' +
+     '<div class="stack" style="margin-top:14px"><button class="btn btn-ghost" type="button" onclick="load(true)">← Назад</button></div></div>';
+ }
+ // Ответ 503 от гейта техработ: техработы — перезагрузить кабинет
+ // (покажется их экран), выключенная функция — её экран в этом блоке.
+ function mntErr(r, box) {
+   if (!r.data) { return false; }
+   if (r.data.error === "maintenance") { load(true); return true; }
+   if (r.data.error === "feature_off") {
+     if (box) { box.innerHTML = featureOffHtml(r.data.feature); }
+     return true;
+   }
+   return false;
+ }
+
  // Получение первой подписки: пробный период и покупка — как в боте
  // (handle_request_sub + handle_renew_sub/handle_pay_invoice без подписки).
  // Подтверждение оплаты приходит колбэком Platega, а опрос — страховка:
@@ -1910,6 +1980,7 @@ body.tg-fullscreen .tabs { top:96px; }
    if (needsSubscribe()) { body.innerHTML = subscribeBox("loadBuy"); return; }
    buyTariffs = {}; buyPayUrl = ""; buyPendingUrl = "";
    api("/api/buy-options").then(function (r) {
+     if (mntErr(r, body)) { return; }
      if (r.status !== 200 || !r.data.tariffs) {
        var msg = "Получить подписку сейчас не получится. Попробуйте позже или оформите в боте.";
        if (r.data && r.data.error === "has_sub") { msg = "У вас уже есть подписка."; }
@@ -1922,9 +1993,13 @@ body.tg-fullscreen .tabs { top:96px; }
        html += '<p class="card-sub">⏳ Запрос на пробный период уже у нас — пришлём уведомление, как только одобрим.</p>';
      } else if (d.trial && d.presets_ready) {
        html += '<p class="card-sub">🆓 <b style="color:var(--ink)">Пробный период</b> — ' + esc(d.trial.text) + ' бесплатно' +
-               (d.auto_trial ? " — выдаётся сразу." : " — заявка уйдёт администратору, пришлём уведомление.") + "</p>" +
-               '<div class="stack"><button class="btn btn-main" type="button" onclick="trialRequest()">Получить пробный период</button></div>' +
-               '<div id="trial-note"></div>';
+               (d.auto_trial ? " — выдаётся сразу." : " — заявка уйдёт администратору, пришлём уведомление.") + "</p>";
+       if (featureOff("trial")) {
+         html += '<p class="card-sub">⏸ Пробный период временно недоступен.</p>';
+       } else {
+         html += '<div class="stack"><button class="btn btn-main" type="button" onclick="trialRequest()">Получить пробный период</button></div>';
+       }
+       html += '<div id="trial-note"></div>';
      } else if (!d.presets_ready) {
        html += '<p class="card-sub">Оформление пробного периода временно недоступно.</p>';
      }
@@ -1975,6 +2050,7 @@ body.tg-fullscreen .tabs { top:96px; }
          if (note) { note.innerHTML = '<p class="card-sub">⏳ Запрос уже у нас — пришлём уведомление, как только одобрим.</p>'; }
          return;
        }
+       if (mntErr(r, note)) { haptic("error"); return; }
        if (r.data && r.data.error === "not_subscribed") {
          if (note) { note.innerHTML = subscribeBox("loadBuy", r.data.channel_url); }
          haptic("error");
@@ -1999,6 +2075,7 @@ body.tg-fullscreen .tabs { top:96px; }
    api("/api/buy", {method: "POST", body: JSON.stringify({tariff_id: tariffId})})
      .then(function (r) {
        if (r.status !== 200 || !r.data.url) {
+         if (mntErr(r, body)) { return; }
          if (r.data.error === "not_subscribed") {
            body.innerHTML = subscribeBox("loadBuy", r.data.channel_url);
            return;
@@ -2070,6 +2147,7 @@ body.tg-fullscreen .tabs { top:96px; }
    var body = document.getElementById("info-body");
    if (!body) { return; }
    api("/api/info").then(function (r) {
+     if (mntErr(r, body)) { return; }
      if (r.status === 200) { renderInfo(r.data); return; }
      body.innerHTML = errRetry("loadInfo", "Не получилось загрузить.");
    }).catch(function () {

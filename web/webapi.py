@@ -234,6 +234,10 @@ async def profile(tg_id: int) -> dict:
                           "subscribed": _ok_ch, "channel_url": _url_ch}
     except Exception:
         pass
+    # Техработы и выключенные функции — как гейт в боте
+    # (core/maintenance.py): кабинет показывает экран техработ
+    # заранее, а действия дополнительно проверяются на сервере.
+    out["maintenance"] = _maintenance_state(tg_id)
     # Вход по почте и паролю: кабинет по этому флагу показывает раздел
     # «Профиль» и красную точку, пока почта или пароль не заданы.
     from core.database import get_login_info
@@ -463,6 +467,42 @@ async def _channel_sub_ok(tg_id: int) -> bool:
         return bool(await is_subscribed(_bot, tg_id))
     except Exception:
         return True
+
+
+# ── Техработы и выключатели функций ──────────────────────────────────────────
+
+def _maintenance_state(tg_id: int) -> dict:
+    """Техработы и выключенные функции — те же, что в боте
+    (core/maintenance.py: is_maintenance, feature_enabled).
+    Админ не блокируется, как в ТГ-роутере (handlers/callbacks.py).
+    Fail-open, как _channel_sub_ok: core недоступен или проверка
+    упала — считаем, что всё включено."""
+    state = {"maintenance": False, "off": [], "text": ""}
+    try:
+        from config import ADMIN_ID
+        if tg_id == ADMIN_ID:
+            return state
+        import core.maintenance as mnt
+        if mnt.is_maintenance():
+            return {"maintenance": True, "off": [],
+                    "text": mnt.maintenance_text()}
+        state["off"] = [k for k in mnt.FEATURES
+                        if not mnt.feature_enabled(k)]
+    except Exception:
+        return {"maintenance": False, "off": [], "text": ""}
+    return state
+
+
+def _maintenance_error(tg_id: int, feature: str | None = None) -> dict | None:
+    """Гейт техработ — зеркально роутеру бота: техработы закрывают
+    всё, выключенная функция — только своё действие. Возвращает
+    тело ошибки для 503 или None, если действие разрешено."""
+    st = _maintenance_state(tg_id)
+    if st["maintenance"]:
+        return {"error": "maintenance", "text": st["text"]}
+    if feature and feature in st["off"]:
+        return {"error": "feature_off", "feature": feature}
+    return None
 
 
 async def _latest_pending(tg_id: int, devices: bool) -> tuple | None:
@@ -718,6 +758,9 @@ def build_app():
         tg_id = await session_user(request)
         if not tg_id:
             return web.json_response({"error": "no_session"}, status=401)
+        err = _maintenance_error(tg_id, "subscription")
+        if err:
+            return web.json_response(err, status=503)
         data = await profile(tg_id)
         url = ((data.get("subscription") or {}).get("url") or "")
         if not url:
@@ -897,6 +940,9 @@ def build_app():
         tg_id = await session_user(request)
         if not tg_id:
             return web.json_response({"error": "no_session"}, status=401)
+        err = _maintenance_error(tg_id, None)
+        if err:
+            return web.json_response(err, status=503)
         try:
             body = await request.json()
         except Exception:
@@ -934,6 +980,9 @@ def build_app():
         tg_id = await session_user(request)
         if not tg_id:
             return web.json_response({"error": "no_session"}, status=401)
+        err = _maintenance_error(tg_id, "reissue")
+        if err:
+            return web.json_response(err, status=503)
         from paidsub.storage import add_history, get_paid_sub_by_tg_id, update_paid_sub_field
         from services.panel import get_client_info, reissue_subscription
         row = await get_paid_sub_by_tg_id(tg_id)
@@ -961,6 +1010,9 @@ def build_app():
         tg_id = await session_user(request)
         if not tg_id:
             return web.json_response({"error": "no_session"}, status=401)
+        err = _maintenance_error(tg_id, "payments")
+        if err:
+            return web.json_response(err, status=503)
         from features.blacklist import is_blacklisted
         if await is_blacklisted(tg_id):
             return web.json_response({"error": "blocked"}, status=403)
@@ -1022,6 +1074,9 @@ def build_app():
         tg_id = await session_user(request)
         if not tg_id:
             return web.json_response({"error": "no_session"}, status=401)
+        err = _maintenance_error(tg_id, None)
+        if err:
+            return web.json_response(err, status=503)
         from config import load_config
         from core.database import list_tariffs
         from paidsub.time_parser import fmt_duration
@@ -1072,6 +1127,9 @@ def build_app():
         tg_id = await session_user(request)
         if not tg_id:
             return web.json_response({"error": "no_session"}, status=401)
+        err = _maintenance_error(tg_id, "payments")
+        if err:
+            return web.json_response(err, status=503)
         from features.blacklist import is_blacklisted
         if await is_blacklisted(tg_id):
             return web.json_response({"error": "blocked"}, status=403)
@@ -1100,6 +1158,9 @@ def build_app():
         tg_id = await session_user(request)
         if not tg_id:
             return web.json_response({"error": "no_session"}, status=401)
+        err = _maintenance_error(tg_id, "payments")
+        if err:
+            return web.json_response(err, status=503)
         from paidsub.storage import get_paid_sub_by_tg_id, update_paid_sub_field
         row = await get_paid_sub_by_tg_id(tg_id)
         if row:
@@ -1113,6 +1174,9 @@ def build_app():
         tg_id = await session_user(request)
         if not tg_id:
             return web.json_response({"error": "no_session"}, status=401)
+        err = _maintenance_error(tg_id, "payments")
+        if err:
+            return web.json_response(err, status=503)
         try:
             body = await request.json()
         except Exception:
@@ -1195,6 +1259,9 @@ def build_app():
         tg_id = await session_user(request)
         if not tg_id:
             return web.json_response({"error": "no_session"}, status=401)
+        err = _maintenance_error(tg_id, "payments")
+        if err:
+            return web.json_response(err, status=503)
         from features.blacklist import is_blacklisted
         if await is_blacklisted(tg_id):
             return web.json_response({"error": "blocked"}, status=403)
@@ -1250,6 +1317,9 @@ def build_app():
         tg_id = await session_user(request)
         if not tg_id:
             return web.json_response({"error": "no_session"}, status=401)
+        err = _maintenance_error(tg_id, "trial")
+        if err:
+            return web.json_response(err, status=503)
         from features.blacklist import is_blacklisted
         if await is_blacklisted(tg_id):
             return web.json_response({"error": "blocked"}, status=403)
@@ -1394,6 +1464,9 @@ def build_app():
         tg_id = await session_user(request)
         if not tg_id:
             return web.json_response({"error": "no_session"}, status=401)
+        err = _maintenance_error(tg_id, "payments")
+        if err:
+            return web.json_response(err, status=503)
         try:
             body = await request.json()
         except Exception:
@@ -1470,6 +1543,9 @@ def build_app():
         tg_id = await session_user(request)
         if not tg_id:
             return web.json_response({"error": "no_session"}, status=401)
+        err = _maintenance_error(tg_id, "payments")
+        if err:
+            return web.json_response(err, status=503)
         from features.blacklist import is_blacklisted
         if await is_blacklisted(tg_id):
             return web.json_response({"error": "blocked"}, status=403)
@@ -1496,6 +1572,9 @@ def build_app():
         tg_id = await session_user(request)
         if not tg_id:
             return web.json_response({"error": "no_session"}, status=401)
+        err = _maintenance_error(tg_id, "payments")
+        if err:
+            return web.json_response(err, status=503)
         try:
             body = await request.json()
         except Exception:
@@ -1522,6 +1601,9 @@ def build_app():
         tg_id = await session_user(request)
         if not tg_id:
             return web.json_response({"error": "no_session"}, status=401)
+        err = _maintenance_error(tg_id, "payments")
+        if err:
+            return web.json_response(err, status=503)
         try:
             body = await request.json()
         except Exception:
@@ -1605,6 +1687,9 @@ def build_app():
         tg_id = await session_user(request)
         if not tg_id:
             return web.json_response({"error": "no_session"}, status=401)
+        err = _maintenance_error(tg_id, "payments")
+        if err:
+            return web.json_response(err, status=503)
         try:
             body = await request.json()
         except Exception:

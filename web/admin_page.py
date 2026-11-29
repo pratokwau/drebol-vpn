@@ -593,7 +593,7 @@ label.chk input{width:auto;margin:0}
           <input id="pr-value" type="number" placeholder="размер: % (1–100) или дни (1–365)">
           <input id="pr-max" type="number" placeholder="лимит использований (пусто/0 — без лимита)">
           <label class="chk"><input id="pr-first" type="checkbox"> Только для первой покупки</label>
-          <input id="pr-exp" placeholder="истекает, напр. 2026-12-31 (пусто — без срока)">
+          <input id="pr-exp" placeholder="истекает, напр. 31.12.2026 (пусто — без срока)">
           <input id="pr-owner" type="number" placeholder="tg_id владельца (необязательно)">
           <input id="pr-note" placeholder="заметка (необязательно)">
           <div class="btnrow"><button id="btn-pr-add">Создать промокод</button><button id="btn-pr-find" class="ghost">Найти по коду</button></div>
@@ -3259,7 +3259,7 @@ async function openServerEditor(sid){
   h += '<div class="btnrow"><button class="ghost" id="ed-srv-save">Сохранить</button></div>';
   h += '<p class="mut" id="ed-srv-msg" style="margin-top:10px"></p>';
   $("drawer-body").innerHTML = h;
-  $("drawer-foot").innerHTML = '<button class="ghost" id="ed-srv-mark">Отметить оплаченным</button><button class="danger" id="ed-srv-del">Удалить</button>';
+  $("drawer-foot").innerHTML = '<button class="ghost" id="ed-srv-mark">Отметить оплаченным</button><button class="ghost" id="ed-srv-unmark">❌ Не оплачен</button><button class="danger" id="ed-srv-del">Удалить</button>';
   $("ed-srv-save").onclick = withSpin($("ed-srv-save"), async function(){
     const body = {
       name: $("ed-srv-name").value,
@@ -3276,6 +3276,12 @@ async function openServerEditor(sid){
     const msg = $("ed-srv-msg");
     if (msg) msg.textContent = rr.status === 200 ? "Отмечено оплаченным" : ("Ошибка: " + (rr.data.error || rr.status));
     if (rr.status === 200) { toast("Оплата отмечена", "ok"); openServerEditor(sid); loadServers(); }
+  });
+  $("ed-srv-unmark").onclick = withSpin($("ed-srv-unmark"), async function(){
+    const rr = await api("/servers/" + sid + "/mark", {method: "POST", headers: {"X-CSRF-Token": csrf()}, body: JSON.stringify({status: "unpaid"})});
+    const msg = $("ed-srv-msg");
+    if (msg) msg.textContent = rr.status === 200 ? "Отмечено неоплаченным" : ("Ошибка: " + (rr.data.error || rr.status));
+    if (rr.status === 200) { toast("Отметка снята", "ok"); openServerEditor(sid); loadServers(); }
   });
   $("ed-srv-del").onclick = withSpin($("ed-srv-del"), async function(){
     const rr = await postConfirmAny("/servers/" + sid, "DELETE", {});
@@ -4049,7 +4055,7 @@ async function openPromoEditor(code){
   h += kvRow("Источник", esc(p.source || "—"));
   h += '</dl>';
   h += '<h3>Изменить</h3>';
-  h += '<label>Истекает<input id="ed-pr-exp" placeholder="напр. 2026-12-31 (пусто — без срока)" value="' + esc(p.expires_at || "") + '"></label>';
+  h += '<label>Истекает<input id="ed-pr-exp" placeholder="напр. 31.12.2026 (пусто — без срока)" value="' + esc(p.expires_at || "") + '"></label>';
   h += '<label>Макс. использований<input id="ed-pr-max" type="number" value="' + (p.max_uses == null ? "" : p.max_uses) + '"></label>';
   h += '<label>Только для новых<select id="ed-pr-first"><option value="1"' + (p.first_only ? " selected" : "") + '>да</option><option value="0"' + (p.first_only ? "" : " selected") + '>нет</option></select></label>';
   h += '<label>Заметка<input id="ed-pr-note" value="' + esc(p.note || "") + '"></label>';
