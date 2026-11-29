@@ -3238,6 +3238,59 @@ async def panel_settings_test(request):
 
 # ── Поддержка: тема, ответ, закрытие ─────────────────────────────────────────
 
+# Иконка темы в группе поддержки по статусу тикета: ❗ — открыт,
+# ✅ — закрыт, как в support_bot.py (_sync_topic_icon). ID кастомных
+# эмодзи не хардкодим: один раз за процесс забираем набор значков тем
+# через getForumTopicIconStickers и находим нужные по самому эмодзи.
+_SUPPORT_ICON_IDS: dict = {"open": None, "closed": None}
+_SUPPORT_WANT_ICONS = {"open": "❗", "closed": "✅"}
+
+
+async def _load_support_icon_ids(bot) -> None:
+    if _SUPPORT_ICON_IDS["open"] and _SUPPORT_ICON_IDS["closed"]:
+        return
+    try:
+        stickers = await bot.get_forum_topic_icon_stickers()
+    except Exception as e:
+        logging.warning("админка: get_forum_topic_icon_stickers: %s", e)
+        return
+    for st in stickers:
+        emoji = (getattr(st, "emoji", "") or "").replace("️", "")
+        for status, want in _SUPPORT_WANT_ICONS.items():
+            if emoji == want and not _SUPPORT_ICON_IDS[status]:
+                _SUPPORT_ICON_IDS[status] = st.custom_emoji_id
+
+
+async def _sync_support_topic_icon(bot, user_id: int) -> None:
+    """Иконка темы юзера в группе поддержки — по статусу тикета в базе.
+
+    Без этого закрытие тикета из веб-админки меняло только статус в
+    базе, а тема в группе оставалась с ❗ до перезапуска бота
+    поддержки (у него сверка иконок — только при старте и по /close).
+    Ошибки глушим: иконка не должна ронять закрытие тикета.
+    """
+    if bot is None:
+        return
+    try:
+        from core.database import get_support_topic
+        row = await get_support_topic(user_id)
+        if not row:
+            return
+        topic_id, group_id = int(row[0]), int(row[1])
+        if not group_id:
+            return
+        await _load_support_icon_ids(bot)
+        icon = _SUPPORT_ICON_IDS["closed" if row[2] == "closed" else "open"]
+        if not icon:
+            return
+        await bot.edit_forum_topic(
+            chat_id=group_id, message_thread_id=topic_id,
+            icon_custom_emoji_id=icon)
+    except Exception as e:
+        if "not modified" in str(e).lower().replace("_", " "):
+            return  # иконка и так актуальна
+        logging.warning("админка: edit_forum_topic %s: %s", user_id, e)
+
 async def _send_media(bot, *, chat_id, file_id, file_type, caption=None,
                       thread_id=None, parse_mode=None):
     """Фото/документ по file_id (file_id — из POST /media/upload).
@@ -3392,6 +3445,7 @@ async def support_topic_reply(request):
     await touch_support_topic(user_id)
     if close:
         await set_support_topic_status(user_id, "closed")
+        await _sync_support_topic_icon(bot, user_id)
     await _audit(actor, "support_reply",
                  f"user_id={user_id} via={delivered_via}"
                  + (f" {file_type}" if is_media else "")
@@ -3425,6 +3479,7 @@ async def support_topic_close(request):
                 parse_mode="HTML")
         except Exception:
             pass
+    await _sync_support_topic_icon(bot, user_id)
     await _audit(actor, "support_close", f"user_id={user_id}")
     return web.json_response({"ok": True})
 
