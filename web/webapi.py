@@ -215,6 +215,25 @@ async def profile(tg_id: int) -> dict:
         "blocked": None, "subscription": None, "devices": [], "payments": [],
         "referral": None, "lte": None,
     }
+    # Обязательная подписка на канал — как гейт в боте
+    # (handlers/callbacks.py: без неё триал/покупка/продление/подарок
+    # не проходят). Кабинет показывает экран подписки заранее, а
+    # сами действия дополнительно проверяются на сервере.
+    out["channel"] = {"force_subscribe": False, "subscribed": True,
+                      "channel_url": ""}
+    try:
+        from config import load_config as _lc_ch
+        _cfg_ch = _lc_ch()
+        _force_ch = bool(_cfg_ch.get("force_subscribe"))
+        _url_ch = str(_cfg_ch.get("channel_url") or "")
+        _ok_ch = True
+        if _force_ch and _bot is not None:
+            from core.subscription import is_subscribed
+            _ok_ch = bool(await is_subscribed(_bot, tg_id))
+        out["channel"] = {"force_subscribe": _force_ch,
+                          "subscribed": _ok_ch, "channel_url": _url_ch}
+    except Exception:
+        pass
     # Вход по почте и паролю: кабинет по этому флагу показывает раздел
     # «Профиль» и красную точку, пока почта или пароль не заданы.
     from core.database import get_login_info
@@ -424,6 +443,26 @@ async def profile(tg_id: int) -> dict:
                         "promo": r[5] or ""} for r in rows]
     out["payments_total"] = {"count": pays_count, "sum": pays_sum}
     return out
+
+
+def _channel_url() -> str:
+    """Ссылка на канал из настроек — для экрана подписки в кабинете."""
+    from config import load_config
+    return str(load_config().get("channel_url") or "")
+
+
+async def _channel_sub_ok(tg_id: int) -> bool:
+    """Обязательная подписка на канал — тот же гейт, что в боте
+    (handlers/callbacks.py): не-админские действия без подписки не проходят.
+    Fail-open, как core.subscription.is_subscribed: бота нет, проверка
+    невозможна или упала — пропускаем."""
+    if _bot is None:
+        return True
+    try:
+        from core.subscription import is_subscribed
+        return bool(await is_subscribed(_bot, tg_id))
+    except Exception:
+        return True
 
 
 async def _latest_pending(tg_id: int, devices: bool) -> tuple | None:
@@ -655,6 +694,22 @@ def build_app():
         if not tg_id:
             return web.json_response({"error": "no_session"}, status=401)
         return web.json_response(await profile(tg_id))
+
+    async def subscribe_status(request):
+        """Статус обязательной подписки на канал — для кнопки
+        «✅ Я подписался» в кабинете: повторная проверка, как check_sub
+        в боте."""
+        tg_id = await session_user(request)
+        if not tg_id:
+            return web.json_response({"error": "no_session"}, status=401)
+        from config import load_config
+        cfg = load_config()
+        force = bool(cfg.get("force_subscribe"))
+        return web.json_response({
+            "force_subscribe": force,
+            "subscribed": (await _channel_sub_ok(tg_id)) if force else True,
+            "channel_url": str(cfg.get("channel_url") or ""),
+        })
 
     async def qr(request):
         """QR-код ссылки подписки (PNG) — как кнопка QR в боте.
@@ -1069,6 +1124,10 @@ def build_app():
         from features.blacklist import is_blacklisted
         if await is_blacklisted(tg_id):
             return web.json_response({"error": "blocked"}, status=403)
+        if not await _channel_sub_ok(tg_id):
+            return web.json_response(
+                {"error": "not_subscribed",
+                 "channel_url": _channel_url()}, status=403)
         from core.database import (add_payment, get_active_payment, get_tariff,
                               get_user_info, set_payment_external_id,
                               set_payment_status)
@@ -1194,6 +1253,10 @@ def build_app():
         from features.blacklist import is_blacklisted
         if await is_blacklisted(tg_id):
             return web.json_response({"error": "blocked"}, status=403)
+        if not await _channel_sub_ok(tg_id):
+            return web.json_response(
+                {"error": "not_subscribed",
+                 "channel_url": _channel_url()}, status=403)
         from config import ADMIN_ID, load_config
         from core.database import get_user_info
         from paidsub.handlers import _paid_presets_ready
@@ -1342,6 +1405,10 @@ def build_app():
         from features.blacklist import is_blacklisted
         if await is_blacklisted(tg_id):
             return web.json_response({"error": "blocked"}, status=403)
+        if not await _channel_sub_ok(tg_id):
+            return web.json_response(
+                {"error": "not_subscribed",
+                 "channel_url": _channel_url()}, status=403)
         from core.database import (add_payment, get_active_payment,
                                    get_tariff, get_user_info,
                                    set_payment_external_id,
@@ -1467,6 +1534,10 @@ def build_app():
         from features.blacklist import is_blacklisted
         if await is_blacklisted(tg_id):
             return web.json_response({"error": "blocked"}, status=403)
+        if not await _channel_sub_ok(tg_id):
+            return web.json_response(
+                {"error": "not_subscribed",
+                 "channel_url": _channel_url()}, status=403)
         if not gift_tg or gift_tg == tg_id:
             return web.json_response({"error": "self_gift"}, status=400)
         if await is_blacklisted(gift_tg):
@@ -1545,6 +1616,10 @@ def build_app():
         from features.blacklist import is_blacklisted
         if await is_blacklisted(tg_id):
             return web.json_response({"error": "blocked"}, status=403)
+        if not await _channel_sub_ok(tg_id):
+            return web.json_response(
+                {"error": "not_subscribed",
+                 "channel_url": _channel_url()}, status=403)
         from config import load_config
         from core.database import (add_payment, get_active_payment, get_user_info,
                                    set_payment_external_id, set_payment_status)
@@ -1741,6 +1816,7 @@ def build_app():
     app.router.add_post("/api/profile/email", profile_email)
     app.router.add_post("/api/profile/password", profile_password)
     app.router.add_get("/api/me", me)
+    app.router.add_get("/api/subscribe-status", subscribe_status)
     app.router.add_get("/api/info", info)
     app.router.add_get("/api/qr", qr)
     app.router.add_post("/api/logout", logout)

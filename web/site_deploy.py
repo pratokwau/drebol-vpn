@@ -927,6 +927,7 @@ body.tg-fullscreen .tabs { top:96px; }
    document.getElementById("hello").textContent = "Привет, " + (p.user.name || "друг") + "!";
    document.getElementById("whoami").textContent = p.user.username ? "@" + p.user.username : "";
    window.LOGIN = p.login || {};
+   window.CHANNEL = p.channel || {force_subscribe: false, subscribed: true, channel_url: ""};
    var out = [];
 
    if (p.blocked) {
@@ -1342,6 +1343,10 @@ body.tg-fullscreen .tabs { top:96px; }
      .then(function (r) {
        if (r.status !== 200 || !r.data.url) {
          haptic("error");
+         if (r.data && r.data.error === "not_subscribed") {
+           if (box) { box.innerHTML = subscribeBox("load", r.data.channel_url); }
+           return;
+         }
          toast(r.data && r.data.error === "max_reached" ? "Больше мест добавить нельзя."
                : "Не получилось создать счёт. Попробуйте позже.");
          if (box) { box.querySelectorAll("button").forEach(function (b) { b.disabled = false; }); }
@@ -1544,6 +1549,7 @@ body.tg-fullscreen .tabs { top:96px; }
    stopRenewPoll();
    var body = document.getElementById("renew-body");
    if (!body) { return; }
+   if (needsSubscribe()) { body.innerHTML = subscribeBox("loadRenew"); return; }
    api("/api/renew-options").then(function (r) {
      if (r.status !== 200 || !r.data.tariffs) {
        body.innerHTML = '<p class="card-sub">Продление сейчас недоступно. ' +
@@ -1628,6 +1634,10 @@ body.tg-fullscreen .tabs { top:96px; }
    api("/api/renew", {method: "POST", body: JSON.stringify({tariff_id: tariffId})})
      .then(function (r) {
        if (r.status !== 200 || !r.data.url) {
+         if (r.data.error === "not_subscribed") {
+           body.innerHTML = subscribeBox("loadRenew", r.data.channel_url);
+           return;
+         }
          var msg = "Не получилось создать счёт. Попробуйте позже.";
          if (r.data.error === "bad_tariff") { msg = "Тариф больше недоступен."; }
          else if (r.data.error === "pay_unavailable") { msg = "Оплата временно недоступна."; }
@@ -1693,6 +1703,7 @@ body.tg-fullscreen .tabs { top:96px; }
  function loadGift() {
    var body = document.getElementById("gift-body");
    if (!body) { return; }
+   if (needsSubscribe()) { body.innerHTML = subscribeBox("loadGift"); return; }
    giftTariffs = {}; giftTariff = null; giftRcpt = null; giftPayUrl = "";
    api("/api/gift-options").then(function (r) {
      if (r.status !== 200 || !r.data.tariffs) {
@@ -1782,6 +1793,10 @@ body.tg-fullscreen .tabs { top:96px; }
    api("/api/gift", {method: "POST", body: JSON.stringify({tariff_id: giftTariff.id, tg_id: giftRcpt.tg_id})})
      .then(function (r) {
        if (r.status !== 200 || !r.data.url) {
+         if (r.data.error === "not_subscribed") {
+           body.innerHTML = subscribeBox("loadGift", r.data.channel_url);
+           return;
+         }
          var msg = "Не получилось создать счёт. Попробуйте позже.";
          if (r.data.error === "bad_tariff") { msg = "Тариф больше недоступен."; }
          else if (r.data.error === "pay_unavailable") { msg = "Оплата временно недоступна."; }
@@ -1838,6 +1853,50 @@ body.tg-fullscreen .tabs { top:96px; }
    });
  }
 
+ // Обязательная подписка на канал — как subscribe_text/subscribe_keyboard
+ // в боте (core/subscription.py): тот же текст и та же кнопка
+ // «✅ Я подписался» с повторной проверкой (check_sub в боте).
+ // Серверный гейт — в webapi (trial/buy/renew/gift/devices/buy):
+ // без подписки эти действия отдают 403 not_subscribed.
+ var SUB_RETRY = "load";
+ function needsSubscribe() {
+   var c = window.CHANNEL || {};
+   return !!(c.force_subscribe && !c.subscribed);
+ }
+ function subscribeHtml(channelUrl) {
+   var url = channelUrl || (window.CHANNEL || {}).channel_url || "";
+   var link = url
+     ? '<a class="btn btn-main" href="' + esc(url) + '" target="_blank" rel="noopener">📢 Перейти в канал</a>'
+     : '<p class="card-sub">⚠️ Канал не настроен — задайте ссылку на канал в Настройках.</p>';
+   return '<p class="card-sub">🎁 Пробный период выдадим сразу — остался один шаг: подпишитесь на наш канал.</p>' +
+     '<p class="card-sub"><i>После подписки нажмите «✅ Я подписался».</i></p>' +
+     '<div class="stack">' + link +
+     '<button class="btn btn-ghost" type="button" onclick="checkSubscribed()">✅ Я подписался</button></div>' +
+     '<div id="sub-check-note"></div>';
+ }
+ function subscribeBox(retry, channelUrl) {
+   SUB_RETRY = retry || "load";
+   return subscribeHtml(channelUrl);
+ }
+ function checkSubscribed() {
+   var note = document.getElementById("sub-check-note");
+   if (note) { note.innerHTML = '<p class="card-sub">Проверяем…</p>'; }
+   api("/api/subscribe-status").then(function (r) {
+     if (r.status === 200 && r.data.subscribed) {
+       window.CHANNEL = {force_subscribe: !!r.data.force_subscribe, subscribed: true,
+                         channel_url: r.data.channel_url || ""};
+       var fn = window[SUB_RETRY || "load"];
+       if (typeof fn === "function") { fn(true); } else { load(true); }
+       return;
+     }
+     if (note) { note.innerHTML = '<p class="card-sub">🤔 Пока не видим вашу подписку на канал. Подпишитесь по кнопке выше и нажмите «✅ Я подписался» ещё раз.</p>'; }
+     haptic("error");
+   }).catch(function () {
+     if (note) { note.innerHTML = '<p class="card-sub">Не получилось проверить — попробуйте ещё раз.</p>'; }
+     haptic("error");
+   });
+ }
+
  // Получение первой подписки: пробный период и покупка — как в боте
  // (handle_request_sub + handle_renew_sub/handle_pay_invoice без подписки).
  // Подтверждение оплаты приходит колбэком Platega, а опрос — страховка:
@@ -1848,6 +1907,7 @@ body.tg-fullscreen .tabs { top:96px; }
  function loadBuy() {
    var body = document.getElementById("buy-body");
    if (!body) { return; }
+   if (needsSubscribe()) { body.innerHTML = subscribeBox("loadBuy"); return; }
    buyTariffs = {}; buyPayUrl = ""; buyPendingUrl = "";
    api("/api/buy-options").then(function (r) {
      if (r.status !== 200 || !r.data.tariffs) {
@@ -1915,6 +1975,11 @@ body.tg-fullscreen .tabs { top:96px; }
          if (note) { note.innerHTML = '<p class="card-sub">⏳ Запрос уже у нас — пришлём уведомление, как только одобрим.</p>'; }
          return;
        }
+       if (r.data && r.data.error === "not_subscribed") {
+         if (note) { note.innerHTML = subscribeBox("loadBuy", r.data.channel_url); }
+         haptic("error");
+         return;
+       }
        var msg = "Не получилось — попробуйте позже.";
        if (r.data && r.data.error === "presets_not_ready") { msg = "Оформление пробного периода временно недоступно."; }
        else if (r.data && r.data.error === "has_sub") { msg = "У вас уже есть подписка."; }
@@ -1934,6 +1999,10 @@ body.tg-fullscreen .tabs { top:96px; }
    api("/api/buy", {method: "POST", body: JSON.stringify({tariff_id: tariffId})})
      .then(function (r) {
        if (r.status !== 200 || !r.data.url) {
+         if (r.data.error === "not_subscribed") {
+           body.innerHTML = subscribeBox("loadBuy", r.data.channel_url);
+           return;
+         }
          var msg = "Не получилось создать счёт. Попробуйте позже.";
          if (r.data.error === "bad_tariff") { msg = "Тариф больше недоступен."; }
          else if (r.data.error === "pay_unavailable") { msg = "Оплата временно недоступна."; }
