@@ -832,6 +832,7 @@ label.chk input{width:auto;margin:0}
             <option value="site_sync">Синхронизация сайта</option>
             <option value="device_watch">Вотчер новых устройств</option>
             <option value="sessions">Чистка просроченных сессий</option>
+            <option value="healthcheck">Проверка здоровья</option>
           </select>
           <button id="btn-job" class="ghost">Запустить сейчас</button>
           <div id="job-out"></div>
@@ -3776,12 +3777,30 @@ const PROMO_TABS = {all: ["📋", "Все"], common: ["🌍", "Общие"], per
 function promoRewardText(it){
   return it.kind === "days" ? "+" + (it.days || 0) + " дн." : "−" + (it.percent || 0) + "%";
 }
+function promoExpired(s){
+  // Тот же критерий, что _expired в ТГ (features/promos.py): дата
+  // (ДД.ММ.ГГГГ, так хранится в БД) раньше полуночи сегодня. new Date()
+  // такой формат не парсит (NaN) — раньше «Истёк» не срабатывал вообще.
+  if (!s) return false;
+  const parts = String(s).split(".");
+  let d;
+  if (parts.length === 3 && parts[0].length === 2 && parts[1].length === 2 && parts[2].length === 4) {
+    d = new Date(+parts[2], +parts[1] - 1, +parts[0]);
+    if (isNaN(d.getTime()) || d.getDate() !== +parts[0] || d.getMonth() !== +parts[1] - 1 || d.getFullYear() !== +parts[2]) return false;
+  } else {
+    d = new Date(s);
+    if (isNaN(d.getTime())) return false;
+    d = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  }
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  return d < today;
+}
 function promoRowHtml(it){
   const used = (it.uses || 0) + (it.max_uses ? " / " + it.max_uses : "");
   let st;
   if (!it.active) st = statusPill("disabled", "Выключен");
   else if (it.max_uses && (it.uses || 0) >= it.max_uses) st = statusPill("warning", "Исчерпан");
-  else if (it.expires_at && !isNaN(new Date(it.expires_at).getTime()) && new Date(it.expires_at).getTime() < Date.now()) st = statusPill("warning", "Истёк");
+  else if (promoExpired(it.expires_at)) st = statusPill("warning", "Истёк");
   else st = statusPill("active", "Активен");
   const who = it.owner_tg_id ? "🎯 " : (it.first_only ? "🆕 " : "");
   return '<tr data-promo-code="' + esc(it.code) + '"><td><span class="mono">' + who + esc(it.code) + '</span></td><td class="num">' + promoRewardText(it) + '</td><td class="num">' + used + '</td><td><span class="mono">' + fmtDate(it.expires_at) + '</span></td><td>' + st + '</td></tr>';

@@ -4508,7 +4508,189 @@ _JOB_TICKS = {
     # явное действие админа через postConfirm.
     "device_watch": ("services.device_watch", "device_watch_tick"),
     "sessions": ("web.webapi", "sessions_tick"),
+    # healthcheck — тик _healthcheck_job в bot.py (замыкание в post_init,
+    # импортировать нельзя), поэтому его тело — в _healthcheck_tick ниже.
+    "healthcheck": ("web.admin_infra", "_healthcheck_tick"),
 }
+
+async def _healthcheck_tick(context):
+    """Ручной запуск проверки здоровья — зеркало _healthcheck_job (bot.py).
+
+    Тик в bot.py — замыкание в post_init, импортировать его нельзя,
+    поэтому цикл «проба → запись падений → алерты» повторён здесь через
+    те же probe_servers/probe_sites и record_downtime_status, с теми же
+    текстами алертов и теми же ключами конфига (panel_healthy,
+    sub_healthy, dead_nodes, sites_down, downtime_since) — следующий
+    тик по расписанию ничего не пере-алертит.
+    Отличия от тика (сознательные):
+    - гейт job_enabled("healthcheck") не проверяется: ручной запуск —
+      явное действие админа через postConfirm (прецедент device_watch /
+      site_sync), тумблер правит только расписанием;
+    - результат возвращается словарём для _job_summarize, а не None;
+    - панель не настроена / проба упала — тоже словарь {ok: False, ...},
+      а не молчаливый возврат / исключение (админу видна причина);
+    - сайты при падении probe_sites не трогаются вообще: неизвестное
+      состояние — не «восстановились», переходы не пишутся.
+    """
+    import time as _time
+
+    from config import ADMIN_ID, load_config, save_config
+    from core.database import get_open_downtime_events, record_downtime_status
+    from core.log_channel import send_log
+    from services.panel import is_configured, probe_servers, probe_sites
+
+    if not is_configured():
+        return {"ok": False, "error": "panel_not_configured"}
+    cfg = load_config()
+    try:
+        r = await probe_servers()
+    except Exception as ex:
+        return {"ok": False, "error": f"probe_failed: {ex}"[:300]}
+    panel_ok = r["panel"]["ok"]
+    sub_ok = r["sub"]["ok"]
+    dead = sorted(
+        n["tag"] for n in r["nodes"] if n["enabled"] and not n["reachable"]
+    )
+
+    # История падений — в таблицу downtime_events, для экрана
+    # «📉 Падения и сбои». Узлы и подписки пишем только пока
+    # панель отвечает: иначе их состояние неизвестно, а не «упали».
+    _now = int(_time.time())
+    if "downtime_since" not in cfg:
+        cfg["downtime_since"] = _now
+        save_config(cfg)
+    _open_before = {e["target"] for e in await get_open_downtime_events()}
+    await record_downtime_status(
+        "panel", "service", panel_ok,
+        str(r["panel"].get("error") or ""), now=_now)
+    if panel_ok:
+        await record_downtime_status(
+            "sub", "service", sub_ok,
+            str(r["sub"].get("error") or ""), now=_now)
+        for _n in r["nodes"]:
+            if _n["enabled"]:
+                await record_downtime_status(
+                    f"node:{_n['tag']}", "node", _n["reachable"],
+                    str(_n.get("error") or ""), now=_now)
+        # Узлы, исчезнувшие из панели (удалены или переименованы),
+        # сами не «поднимутся»: их открытые падения закрываем здесь,
+        # иначе они навсегда висят в сводке как «сейчас лежит».
+        _live = {f"node:{_n['tag']}" for _n in r["nodes"]}
+        for _ev in await get_open_downtime_events():
+            if (_ev.get("kind") == "node"
+                    and _ev["target"] not in _live):
+                await record_downtime_status(
+                    _ev["target"], "node", True,
+                    "узел удалён или переименован", now=_now)
+    alerts = []
+    changed = False
+
+    # Сайт и страница подписки — своим путём через Caddy,
+    # независимо от панели.
+    try:
+        _sites = await probe_sites()
+    except Exception as ex:
+        _sites = {}
+        _sites_error = str(ex)[:300]
+    else:
+        _sites_error = ""
+    if not _sites_error:
+        for _target, _st in _sites.items():
+            await record_downtime_status(
+                _target, "site", _st["ok"],
+                str(_st.get("error") or ""), now=_now)
+    # переходы сайтов — в алерты: раньше о них молчали,
+    # а падение сайта админ узнавал от клиентов
+    _site_labels = {
+        "site:vpn.drbl.tech": "Сайт vpn.drbl.tech",
+        "site:key.drbl.tech": "Страница подписки key.drbl.tech",
+    }
+    _down_before = set(cfg.get("sites_down") or [])
+    _down_now = {t for t, st in _sites.items() if not st["ok"]}
+    if not _sites_error and _down_now != _down_before:
+        cfg["sites_down"] = sorted(_down_now)
+        changed = True
+        for _t in sorted(_down_now - _down_before):
+            alerts.append(
+                f"🔴 <b>{_site_labels.get(_t, _t)} недоступен!</b>")
+        for _t in sorted(_down_before - _down_now):
+            alerts.append(
+                f"🟢 <b>{_site_labels.get(_t, _t)} снова доступен.</b>")
+
+    if panel_ok != cfg.get("panel_healthy", True):
+        cfg["panel_healthy"] = panel_ok
+        changed = True
+        alerts.append(
+            "🟢 <b>Панель снова доступна.</b>" if panel_ok else
+            "🔴 <b>Панель недоступна!</b>\n"
+            f"<code>{r['panel'].get('error', '?')}</code>"
+        )
+
+    # панель может отвечать, пока выдача подписок лежит — следим отдельно
+    if panel_ok and sub_ok != cfg.get("sub_healthy", True):
+        cfg["sub_healthy"] = sub_ok
+        changed = True
+        alerts.append(
+            "🟢 <b>Сервис подписок снова работает.</b>" if sub_ok else
+            f"🔴 <b>Сервис подписок не отвечает!</b>\n"
+            f"Порт {r['sub'].get('port', '?')} — <code>{r['sub'].get('error', '?')}</code>\n"
+            f"Клиенты не смогут обновить ключ."
+        )
+
+    if panel_ok and dead != (cfg.get("dead_nodes") or []):
+        prev = cfg.get("dead_nodes") or []
+        cfg["dead_nodes"] = dead
+        changed = True
+        if dead:
+            alerts.append(
+                "🔴 <b>Не работают узлы:</b>\n" +
+                "\n".join(f"• {t}" for t in dead)
+            )
+        elif prev:
+            alerts.append("🟢 <b>Все узлы снова доступны.</b>")
+
+    if changed:
+        save_config(cfg)
+    # состояние (panel_healthy и т.п.) пишем всегда, а отправку
+    # алертов можно выключить в настройках синхронизации
+    from handlers.morning import alerts_enabled
+    alerts_off = not alerts_enabled()
+    alerts_sent = 0
+    if not alerts_off:
+        for text in alerts:
+            try:
+                await context.bot.send_message(
+                    chat_id=ADMIN_ID, text=text, parse_mode="HTML")
+            except Exception:
+                continue
+            alerts_sent += 1
+            try:
+                await send_log(context.bot, text)
+            except Exception:
+                pass
+    _open_after = {e["target"] for e in await get_open_downtime_events()}
+    return {
+        "ok": True,
+        "panel_ok": panel_ok,
+        "panel_ms": r["panel"].get("ms"),
+        "panel_error": str(r["panel"].get("error") or ""),
+        "sub_ok": sub_ok,
+        "sub_ms": r["sub"].get("ms"),
+        "sub_port": r["sub"].get("port"),
+        "sub_error": str(r["sub"].get("error") or ""),
+        "nodes_up": sum(1 for n in r["nodes"]
+                        if n["enabled"] and n["reachable"]),
+        "nodes_total": sum(1 for n in r["nodes"] if n["enabled"]),
+        "dead": dead,
+        "sites_ok": sum(1 for st in _sites.values() if st["ok"]),
+        "sites_total": len(_sites),
+        "sites_down": sorted(_down_now),
+        "sites_error": _sites_error,
+        "opened": sorted(_open_after - _open_before),
+        "closed": sorted(_open_before - _open_after),
+        "alerts_sent": alerts_sent,
+        "alerts_off": alerts_off,
+    }
 
 
 def _scrub_value(value):
@@ -4771,6 +4953,62 @@ async def _job_summarize(job, before, result):
                  "value": f"{b.get(k, 0)} → {after.get(k, 0)}"}
                 for k in ("web", "resets", "admin", "setup")]
         return rows, None
+    if job == "healthcheck":
+        # Итог — из словаря самого тика (прецедент device_watch).
+        r = result if isinstance(result, dict) else {}
+        if r.get("ok") is False:
+            err = str(r.get("error") or "")
+            if err == "panel_not_configured":
+                note = "Панель не настроена (нет адреса или токена)"
+            elif err.startswith("probe_failed:"):
+                note = "Проверка не удалась: " + err[len("probe_failed:"):].strip()
+            else:
+                note = err or "Проверка не удалась"
+            return [], note
+        ms = lambda key: (f", {r[key]} мс"
+                          if isinstance(r.get(key), int) else "")
+        dead = r.get("dead") or []
+        sites_total = r.get("sites_total") or 0
+        sites_ok = r.get("sites_ok") or 0
+        if not sites_total:
+            sites_value = "⚪️ не проверялись"
+        elif sites_ok == sites_total:
+            sites_value = "✅ доступны"
+        else:
+            sites_value = ("❌ недоступны: "
+                           + ", ".join(r.get("sites_down") or []))
+        opened = r.get("opened") or []
+        closed = r.get("closed") or []
+        rows = [
+            {"label": "Панель",
+             "value": ("✅ отвечает" + ms("panel_ms"))
+                      if r.get("panel_ok") else "❌ недоступна"},
+            {"label": "Ссылки подписок",
+             "value": ("✅ отдаются" + ms("sub_ms"))
+                      if r.get("sub_ok") else "❌ не отдаются"},
+            {"label": "Узлы",
+             "value": (f"{r.get('nodes_up', 0)} из "
+                       f"{r.get('nodes_total', 0)} в строю"
+                       + (f" · не работают: {', '.join(dead)}"
+                          if dead else ""))},
+            {"label": "Сайты", "value": sites_value},
+            {"label": "Падения",
+             "value": (f"Открыто {len(opened)} · Закрыто {len(closed)}"
+                       if (opened or closed) else "без изменений")},
+            {"label": "Алерты",
+             "value": ("выключены в настройках" if r.get("alerts_off")
+                       else (f"Отправлено {r.get('alerts_sent', 0)}"
+                             if r.get("alerts_sent")
+                             else "не отправлялись (нет переходов)"))},
+        ]
+        notes = []
+        if not r.get("panel_ok") and r.get("panel_error"):
+            notes.append("Панель: " + str(r["panel_error"]))
+        if r.get("panel_ok") and not r.get("sub_ok") and r.get("sub_error"):
+            notes.append("Подписки: " + str(r["sub_error"]))
+        if r.get("sites_error"):
+            notes.append("Сайты не проверены: " + str(r["sites_error"]))
+        return rows, ("; ".join(notes) if notes else None)
     return None, None
 
 
