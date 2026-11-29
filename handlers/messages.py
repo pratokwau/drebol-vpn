@@ -83,18 +83,18 @@ async def _support_hint(update: Update, user) -> None:
 
     Основной бот на такой текст раньше просто молчал: человек оставался
     без ответа и не знал, что вопросы решает отдельный бот поддержки.
-    Если диалога в боте поддержки у него ещё нет (темы нет или её завёл
-    админ первым сообщением, origin='admin') — отвечаем короткой
-    подсказкой, снизу — та же приписка, что в core.admin_dm:
-    «Продолжить общение можно в боте поддержки». У кого диалог уже
-    есть — молчим, как раньше: он и так общается с поддержкой.
+    Отвечаем короткой подсказкой, снизу — та же приписка, что в
+    core.admin_dm: «Продолжить общение можно в боте поддержки».
+    Молчим только тому, у кого прямо сейчас идёт открытый диалог с
+    поддержкой (тема открыта и заведена самим человеком): он и так
+    общается с поддержкой. Закрытая тема диалогом не считается.
     """
     try:
         from core.database import get_support_topic_full
         row = await get_support_topic_full(user.id)
     except Exception:
         row = None
-    if row and (row[3] or "user") != "admin":
+    if row and row[2] == "open" and (row[3] or "user") != "admin":
         return
     from core.admin_dm import _footer
     from handlers.support import support_bot_url
