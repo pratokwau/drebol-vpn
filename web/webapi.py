@@ -556,11 +556,14 @@ async def _pending_discount(tg_id: int) -> tuple:
 
 # ── Продление ────────────────────────────────────────────────────────────────
 
-async def _renew_quote(tg_id: int, tariff: tuple) -> dict:
+async def _renew_quote(tg_id: int, tariff: tuple,
+                       devices: int | None = None) -> dict:
     """Цена и состав счёта за продление — ровно как кнопка оплаты в боте:
-    тариф, плюс уже купленные места (если места вообще продаются), минус
+    тариф, плюс места (если места вообще продаются), минус
     висящий промокод из бота, если он есть и ещё действует. Скидка, как
-    и в боте, считается только от тарифа, а не от мест."""
+    и в боте, считается только от тарифа, а не от мест. Места — как
+    в handle_tariff_pick: по умолчанию столько же, сколько уже куплено,
+    но можно выбрать 0..dev_max."""
     from config import load_config
     from paidsub.handlers import apply_discount
     from paidsub.time_parser import fmt_duration
@@ -573,15 +576,18 @@ async def _renew_quote(tg_id: int, tariff: tuple) -> dict:
     bought = int(row[18] or 0) if row and len(row) > 18 else 0
     if not base_hwid(limit_now, bought):
         dev_price = 0
-    devices = max(0, min(bought, dev_max if dev_price else 0))
+    want = bought if devices is None else devices
+    devices = max(0, min(want, dev_max if dev_price else 0))
     base_price = int(tariff[3])
     promo_code, promo_percent = await _pending_discount(tg_id)
     if promo_code:
         base_price = apply_discount(base_price, promo_percent)
     return {"price": base_price + devices * dev_price,
+            "base_price": base_price,
             "seconds": int(tariff[2]), "name": fmt_duration(int(tariff[2])),
             "kind": "period_dev" if dev_price else "period", "extra": devices,
-            "dev_price": dev_price, "promo_code": promo_code,
+            "dev_price": dev_price, "dev_max": dev_max, "bought": bought,
+            "promo_code": promo_code,
             "promo_percent": promo_percent}
 
 
@@ -1049,11 +1055,12 @@ def build_app():
                 quote0 = q
             out.append({"id": t[0], "name": fmt_duration(q["seconds"]),
                         "period": fmt_duration(q["seconds"]),
-                        "price": q["price"]})
+                        "price": q["price"], "base_price": q["base_price"]})
         pending = await _latest_pending(tg_id, devices=False)
         return web.json_response({
             "tariffs": out,
-            "devices": {"count": quote0["extra"], "price": quote0["dev_price"]},
+            "devices": {"count": quote0["extra"], "price": quote0["dev_price"],
+                        "max": quote0["dev_max"]},
             "promo": ({"code": quote0["promo_code"],
                        "percent": quote0["promo_percent"]}
                       if quote0["promo_code"] else None),
@@ -1224,6 +1231,18 @@ def build_app():
             tariff_id = int(body.get("tariff_id") or 0)
         except (TypeError, ValueError):
             tariff_id = 0
+        # Места — как в handle_tariff_pick: int 0..dev_max (кламп — в
+        # _renew_quote), bool/float/мусор — 400 без создания счёта.
+        devices = body.get("devices")
+        if devices is not None:
+            if (isinstance(devices, bool) or isinstance(devices, float)
+                    or (isinstance(devices, str)
+                        and not devices.isdigit())):
+                return web.json_response({"error": "bad_devices"}, status=400)
+            try:
+                devices = int(devices)
+            except (TypeError, ValueError):
+                return web.json_response({"error": "bad_devices"}, status=400)
         from features.blacklist import is_blacklisted
         if await is_blacklisted(tg_id):
             return web.json_response({"error": "blocked"}, status=403)
@@ -1244,7 +1263,7 @@ def build_app():
             return web.json_response({"error": "bad_tariff"}, status=400)
         if not pg.is_configured():
             return web.json_response({"error": "pay_unavailable"}, status=503)
-        q = await _renew_quote(tg_id, tariff)
+        q = await _renew_quote(tg_id, tariff, devices)
         existing = await get_active_payment(tg_id, "platega")
         # Счёт за подарок — тот же тариф/цена/срок, но оплата начислит
         # подписку другу (gift_tg_id → apply_gift_payment в вебхуке),
@@ -1275,9 +1294,13 @@ def build_app():
             tg_id, "platega", None, q["price"], q["seconds"],
             "", promo_code=q["promo_code"], kind=q["kind"],
             extra=q["extra"])
+        # Описание — как в handle_pay_invoice: места — отдельным хвостом.
+        desc = f"Подписка Drebol VPN · {q['name']} · {tg_id}"
+        if q["extra"]:
+            desc += f" · +{q['extra']} устр."
         res = await pg.create_payment(
             amount=q["price"],
-            description=f"Подписка Drebol VPN · {q['name']} · {tg_id}",
+            description=desc,
             tg_id=tg_id, username=user[2] if user else None,
             order_id=f"drebol-{pid}",
             success_url=urls.get("success") or cabinet_url or None,

@@ -485,6 +485,10 @@ body.tg-fullscreen .tabs { top:96px; }
 .pay-meta { display:flex; flex-wrap:wrap; gap:8px; margin-top:8px; }
 .chip { padding:4px 10px; border-radius:999px; border:1px solid var(--line);
         font-size:12px; font-weight:600; color:var(--muted); background:var(--card-2); }
+.chips-row { display:flex; flex-wrap:wrap; gap:8px; margin:6px 0; }
+.chip-btn { padding:7px 13px; border-radius:999px; border:1px solid var(--line-strong);
+        font-size:13px; font-weight:700; color:var(--ink); background:rgba(255,255,255,.03); cursor:pointer; }
+.chip-btn.on { background:#FFFFFF; color:#050505; border-color:#FFFFFF; }
 
 /* Скелетоны загрузки */
 .skel { border-radius:22px; border:1px solid var(--line); padding:16px; margin:10px 0;
@@ -1568,6 +1572,54 @@ body.tg-fullscreen .tabs { top:96px; }
    if (tg && tg.openLink) { tg.openLink(el.href); return false; }
    return true;
  }
+ // Выбор мест при продлении — состояние карточки (loadRenew перезаполняет).
+ var renewDevices = 0;
+ var renewTariffs = [];
+ var renewDevPrice = 0;
+ var renewDevMax = 0;
+ // Цена тарифа с выбранными местами — как в handle_tariff_pick:
+ // скидка промокода уже в base_price, места считаются отдельно.
+ function renewPrice(t) {
+   var base = (t.base_price != null ? t.base_price : t.price);
+   return base + renewDevices * renewDevPrice;
+ }
+ function renewDevLine(dev) {
+   if (!renewDevices) { return "Без доп. мест — продлевается только базовый лимит подписки."; }
+   var w = renewDevices === 1 ? "место" : renewDevices < 5 ? "места" : "мест";
+   return "Доп. места: +" + renewDevices + " " + w + " · " +
+          fmtMoney(renewDevices * dev.price) + ".";
+ }
+ // Чипы «Без доп.» / «+1» … «+N» — те же кнопки, что в боте.
+ function renewDevicesInner(dev) {
+   var h = '<p class="card-sub">📱 Доп. места для устройств — ' + esc(fmtMoney(dev.price)) +
+           ' за место. Выберите, сколько мест включить в продление:</p>' +
+           '<div class="chips-row">';
+   for (var n = 0; n <= dev.max; n++) {
+     h += '<button class="chip-btn' + (n === renewDevices ? " on" : "") +
+          '" type="button" onclick="pickDevices(' + n + ')">' +
+          (n === 0 ? "Без доп." : "+" + n) + "</button>";
+   }
+   return h + '</div><p class="card-sub">' + renewDevLine(dev) + "</p>";
+ }
+ function pickDevices(n) {
+   renewDevices = n;
+   var box = document.getElementById("renew-devices");
+   if (box) { box.innerHTML = renewDevicesInner({price: renewDevPrice, max: renewDevMax}); }
+   renderRenewTariffs();
+   hapticSelect();
+ }
+ function renderRenewTariffs() {
+   var box = document.getElementById("renew-tariffs");
+   if (!box) { return; }
+   var html = "";
+   renewTariffs.forEach(function (t) {
+     html += '<button class="tariff" type="button" onclick="renewPay(' +
+             t.id + ')"><span><span class="t-per">' + esc(t.period) + '</span>' +
+             '<span class="t-sub">продление подписки</span></span>' +
+             '<span class="t-price">' + esc(fmtMoney(renewPrice(t))) + "</span></button>";
+   });
+   box.innerHTML = html;
+ }
  function loadRenew() {
    stopRenewPoll();
    var body = document.getElementById("renew-body");
@@ -1582,6 +1634,10 @@ body.tg-fullscreen .tabs { top:96px; }
      }
      var d = r.data;
      var html = "";
+     renewTariffs = d.tariffs || [];
+     renewDevPrice = (d.devices && d.devices.price) || 0;
+     renewDevMax = (d.devices && d.devices.max) || 0;
+     renewDevices = (d.devices && d.devices.count) || 0;
      if (d.promo) {
        html += '<p class="card-sub">🎟 Промокод ' + esc(d.promo.code) + " (−" +
                esc(d.promo.percent) + "%) уже учтён в цене. " +
@@ -1592,9 +1648,8 @@ body.tg-fullscreen .tabs { top:96px; }
                '<input type="text" id="promo-input" placeholder="Введите код" autocomplete="off"></label>' +
                '<button class="btn btn-ghost" type="button" style="flex:0 0 auto;width:auto" onclick="applyPromo()">Применить</button></div>';
      }
-     if (d.devices && d.devices.count && d.devices.price) {
-       html += '<p class="card-sub">В цену включены ваши места: ' + esc(d.devices.count) +
-               " × " + esc(d.devices.price) + " ₽.</p>";
+     if (d.devices && d.devices.price && d.devices.max > 0) {
+       html += '<div id="renew-devices">' + renewDevicesInner(d.devices) + "</div>";
      }
      if (d.pending) {
        pendingPayUrl = d.pending.url;
@@ -1606,15 +1661,9 @@ body.tg-fullscreen .tabs { top:96px; }
                d.pending.id + ', 90)">Проверить оплату</button></div>';
      }
      html += '<p class="card-sub">Выберите тариф — счёт создастся здесь же, оплата через платёжную систему.</p>';
-     html += '<div class="tariffs">';
-     d.tariffs.forEach(function (t) {
-       html += '<button class="tariff" type="button" onclick="renewPay(' +
-               t.id + ')"><span><span class="t-per">' + esc(t.period) + '</span>' +
-               '<span class="t-sub">продление подписки</span></span>' +
-               '<span class="t-price">' + esc(fmtMoney(t.price)) + "</span></button>";
-     });
-     html += "</div>";
+     html += '<div class="tariffs" id="renew-tariffs"></div>';
      body.innerHTML = html;
+     renderRenewTariffs();
    }).catch(function () {
      body.innerHTML = errRetry("loadRenew", "Не получилось загрузить тарифы.");
    });
@@ -1665,7 +1714,7 @@ body.tg-fullscreen .tabs { top:96px; }
    if (!body) { return; }
    lockTariffs();
    body.innerHTML = '<p class="card-sub">Создаём счёт…</p>';
-   api("/api/renew", {method: "POST", body: JSON.stringify({tariff_id: tariffId})})
+   api("/api/renew", {method: "POST", body: JSON.stringify({tariff_id: tariffId, devices: renewDevices})})
      .then(function (r) {
        if (r.status !== 200 || !r.data.url) {
          if (mntErr(r, body)) { return; }
