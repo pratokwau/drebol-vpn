@@ -1060,8 +1060,10 @@ body.tg-fullscreen .tabs { top:96px; }
 
    // Подключение: приложение в одно нажатие и ссылка с копированием.
    // Выключена функция «Моя подписка» — карточку не показываем вовсе,
-   // как экран my_paid_sub в боте при feature off.
-   if (!featureOff("subscription")) {
+   // как экран my_paid_sub в боте при feature off. Истёкшей подписке
+   // ссылку не показываем вовсе — как главный экран бота (_sub_summary
+   // при alive=False): там одна дорога — продлить.
+   if (!featureOff("subscription") && s.status !== "expired") {
    out.push('<div data-sec="sub"><div class="card">' + title("key", "Подключение") +
             '<p class="card-sub">Добавьте подписку в приложение одним нажатием.</p>' +
             '<div class="pair">' +
@@ -1613,9 +1615,16 @@ body.tg-fullscreen .tabs { top:96px; }
    if (!box) { return; }
    var html = "";
    renewTariffs.forEach(function (t) {
+     // Цена в месяц, привычный и выгодный тарифы, «станет до» — как
+     // кнопки тарифов в handle_renew_sub/handle_tariff_pick в боте.
+     var sub = "продление подписки";
+     if (t.seconds >= 2 * 2592000 && t.per_month) { sub += " · ≈ " + fmtMoney(t.per_month) + "/мес"; }
+     if (t.usual) { sub += " ↻"; }
+     if (t.best) { sub += " 🔥"; }
+     if (t.new_until) { sub += " · станет до " + esc(t.new_until); }
      html += '<button class="tariff" type="button" onclick="renewPay(' +
              t.id + ')"><span><span class="t-per">' + esc(t.period) + '</span>' +
-             '<span class="t-sub">продление подписки</span></span>' +
+             '<span class="t-sub">' + esc(sub) + '</span></span>' +
              '<span class="t-price">' + esc(fmtMoney(renewPrice(t))) + "</span></button>";
    });
    box.innerHTML = html;
@@ -1659,6 +1668,21 @@ body.tg-fullscreen .tabs { top:96px; }
                'onclick="openPay(pendingPayUrl)">Продолжить оплату</button>' +
                '<button class="btn btn-ghost" type="button" onclick="pollPayment(' +
                d.pending.id + ', 90)">Проверить оплату</button></div>';
+     }
+     // Подсказки как в боте: привычный срок и выгодный тариф.
+     var hints = [];
+     var bestT = null;
+     (d.tariffs || []).forEach(function (t) {
+       if (t.usual) { hints.push("↻ — ваш прошлый выбор"); }
+       if (t.best) { bestT = t; }
+     });
+     if (bestT && bestT.save) { hints.push("🔥 — выгоднее всего: экономия " + fmtMoney(bestT.save)); }
+     if (hints.length) { html += '<p class="card-sub">' + hints.join("<br>") + "</p>"; }
+     // Остаток не сгорит — как tail в handle_renew_sub.
+     if (d.left >= 60 && d.until) {
+       html += '<p class="card-sub">📅 Сейчас до ' + esc(d.until) + ' — остаток не сгорит, новые дни прибавятся к нынешним.</p>';
+     } else {
+       html += '<p class="card-sub">📅 Подписка закончилась — доступ включится сразу после оплаты.</p>';
      }
      html += '<p class="card-sub">Выберите тариф — счёт создастся здесь же, оплата через платёжную систему.</p>';
      html += '<div class="tariffs" id="renew-tariffs"></div>';

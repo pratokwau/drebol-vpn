@@ -556,6 +556,16 @@ async def _pending_discount(tg_id: int) -> tuple:
 
 # ── Продление ────────────────────────────────────────────────────────────────
 
+_RENEW_MONTH = 30 * 86400
+
+
+def _renew_per_month(price: int, seconds: int) -> int:
+    """Во сколько обходится месяц по этому тарифу — та же формула,
+    что _per_month в handlers/user.py (handle_renew_sub)."""
+    months = max(1, round(seconds / _RENEW_MONTH))
+    return round(price / months)
+
+
 async def _renew_quote(tg_id: int, tariff: tuple,
                        devices: int | None = None) -> dict:
     """Цена и состав счёта за продление — ровно как кнопка оплаты в боте:
@@ -1038,27 +1048,65 @@ def build_app():
         from features.blacklist import is_blacklisted
         if await is_blacklisted(tg_id):
             return web.json_response({"error": "blocked"}, status=403)
-        from core.database import list_tariffs
-        from paidsub.storage import get_paid_sub_by_tg_id
+        from core.database import last_paid_period, list_tariffs
+        from paidsub.storage import get_paid_sub_by_tg_id, parse_sub_date
         from paidsub.time_parser import fmt_duration
+        from datetime import timedelta
         row = await get_paid_sub_by_tg_id(tg_id)
         if not row:
             return web.json_response({"error": "no_sub"}, status=404)
         tariffs = await list_tariffs(only_active=True)
         if not tariffs:
             return web.json_response({"error": "no_tariffs"}, status=409)
-        out = []
-        quote0 = None
+        # Конец нынешнего срока — тот же, что показывает hero
+        # (parse_sub_date(row[6])); истёкший — сейчас, как _sub_end в боте.
+        end = parse_sub_date(row[6])
+        now = datetime.now()
+        if not end or end <= now:
+            end = now
+        left = max(0, int((end - now).total_seconds()))
+        # Цена в месяц, выгода и привычный срок — те же правила, что
+        # _tariff_extras/handle_renew_sub в handlers/user.py: база выгоды —
+        # самый короткий тариф, лучший — минимум цены в месяц.
+        usual = await last_paid_period(tg_id)
+        scored = []
         for t in tariffs:
             q = await _renew_quote(tg_id, t)
+            scored.append((t, q, _renew_per_month(q["base_price"], q["seconds"])))
+        base_per = None
+        for _t, q, per in scored:
+            if base_per is None or q["seconds"] < base_per[0]:
+                base_per = (q["seconds"], per)
+        best_per = min((per for _t, _q, per in scored), default=None)
+        best_id = None
+        for t, _q, per in scored:
+            if per == best_per:
+                best_id = t[0]
+                break
+        out = []
+        quote0 = None
+        for t, q, per in scored:
             if quote0 is None:
                 quote0 = q
+            months = max(1, round(q["seconds"] / _RENEW_MONTH))
+            save = max(0, base_per[1] * months - q["base_price"]) if base_per else 0
             out.append({"id": t[0], "name": fmt_duration(q["seconds"]),
                         "period": fmt_duration(q["seconds"]),
-                        "price": q["price"], "base_price": q["base_price"]})
+                        "price": q["price"], "base_price": q["base_price"],
+                        "seconds": q["seconds"], "per_month": per,
+                        "save": save,
+                        "best": bool(len(tariffs) > 1 and save > 0
+                                     and t[0] == best_id),
+                        "usual": bool(usual and q["seconds"] == usual),
+                        "new_until": (end + timedelta(seconds=q["seconds"])
+                                      ).strftime("%d.%m.%Y")})
+        # Привычный срок — наверх, дальше по сроку, как в боте.
+        out.sort(key=lambda d: (0 if d["usual"] else 1, d["seconds"]))
         pending = await _latest_pending(tg_id, devices=False)
         return web.json_response({
             "tariffs": out,
+            "until": end.strftime("%d.%m.%Y"),
+            "left": left,
             "devices": {"count": quote0["extra"], "price": quote0["dev_price"],
                         "max": quote0["dev_max"]},
             "promo": ({"code": quote0["promo_code"],
