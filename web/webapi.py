@@ -509,12 +509,14 @@ async def _latest_pending(tg_id: int, devices: bool) -> tuple | None:
     """Последний неоплаченный счёт Platega нужного вида — core
     get_active_payment вид не различает, а счёт за места нельзя
     показывать в продлении (и наоборот): оплата такого счёта начислит
-    места, а не продлит подписку. Локальный запрос — core не трогается
+    места, а не продлит подписку. Счёт за подарок тоже нельзя: оплата
+    начислит подписку другу (gift_tg_id), а не платящему. Локальный запрос — core не трогается
     (прецедент: обогащение в admin_users.py). Строки — те же 13 колонок,
     что у get_active_payment, чтобы распаковки по индексам совпадали."""
     import aiosqlite
     from core.database import DB_PATH
-    cond = "kind = 'devices'" if devices else "COALESCE(kind, '') != 'devices'"
+    cond = ("kind = 'devices'" if devices
+            else "COALESCE(kind, '') != 'devices' AND gift_tg_id IS NULL")
     async with aiosqlite.connect(DB_PATH) as db:
         async with db.execute(
             "SELECT id, tg_id, provider, external_id, amount, period_seconds,"
@@ -1207,9 +1209,14 @@ def build_app():
             return web.json_response({"error": "pay_unavailable"}, status=503)
         q = await _renew_quote(tg_id, tariff)
         existing = await get_active_payment(tg_id, "platega")
+        # Счёт за подарок — тот же тариф/цена/срок, но оплата начислит
+        # подписку другу (gift_tg_id → apply_gift_payment в вебхуке),
+        # а не платящему: переиспользовать его как продление нельзя.
+        # Тот же same_gift, что в ТГ handle_pay_invoice.
         if (existing and existing[4] == q["price"]
                 and existing[5] == q["seconds"] and existing[8]
-                and (len(existing) < 12 or existing[11] == q["extra"])):
+                and (len(existing) < 12 or existing[11] == q["extra"])
+                and (len(existing) < 13 or not existing[12])):
             return web.json_response({"payment_id": existing[0],
                                       "url": existing[8],
                                       "amount": existing[4], "reused": True})
