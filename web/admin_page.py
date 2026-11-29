@@ -4061,7 +4061,7 @@ async function openPromoEditor(code){
   $("drawer-sub").textContent = "использований: " + (r.data.uses || 0) + (r.data.income ? " · доход " + fmtMoney(r.data.income) : "");
   let h = '<dl class="kv">';
   h += kvRow("Код", '<span class="mono">' + esc(p.code || "") + '</span>');
-  h += kvRow("Скидка", (p.percent || 0) + "%");
+  h += kvRow("Награда", promoRewardText(p));
   h += kvRow("Тип", esc(p.kind || ""));
   h += kvRow("Дней подписки", p.days == null ? "—" : p.days);
   h += kvRow("Активен", statusPill(p.active ? "active" : "disabled", p.active ? "Активен" : "Выключен"));

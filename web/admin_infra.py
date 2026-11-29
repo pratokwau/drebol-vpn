@@ -3304,6 +3304,26 @@ async def _sync_support_topic_icon(bot, user_id: int) -> None:
             return  # иконка и так актуальна
         logging.warning("админка: edit_forum_topic %s: %s", user_id, e)
 
+def _support_dm_footer() -> str:
+    """Приписка к ответу поддержки, ушедшему в личку ОСНОВНЫМ ботом.
+
+    Тот же текст, что support_bot._main_footer(): ответ из темы дошёл
+    не ботом поддержки, и снизу всегда подсказываем, где продолжить
+    общение. Юзернейм — через handlers.support.support_bot_username(),
+    как в core.admin_dm._footer(); имя не задано — фраза про кнопку
+    «🛟 Поддержка», как в _main_footer."""
+    try:
+        from handlers.support import support_bot_username
+        name = (support_bot_username() or "").strip()
+    except Exception:
+        name = ""
+    if name:
+        return ("\n\n✉️ Продолжить общение можно в боте поддержки: "
+                f"@{name.lstrip('@')}")
+    return ("\n\n✉️ Продолжить общение можно через кнопку "
+            "«🛟 Поддержка» в меню этого бота.")
+
+
 async def _send_media(bot, *, chat_id, file_id, file_type, caption=None,
                       thread_id=None, parse_mode=None):
     """Фото/документ по file_id (file_id — из POST /media/upload).
@@ -3442,12 +3462,35 @@ async def support_topic_reply(request):
         except Exception as ex:
             logging.error("админка: support reply to topic: %s", ex)
     if delivered_via is None:
+        # В личку — основным ботом: та же приписка снизу, что в
+        # support_bot._deliver_to_user (ветка "main") и в user_dm:
+        # ответ дошёл не ботом поддержки, человек должен знать, где
+        # продолжить общение. Схема та же: текст + приписка; медиа —
+        # подпись + приписка при ≤1024, иначе медиа + приписка
+        # отдельным сообщением; медиа без подписи — медиа + приписка.
+        footer = _support_dm_footer()
         try:
             if is_media:
-                await _send_media(bot, chat_id=user_id, file_id=file_id,
-                                  file_type=file_type, caption=text or None)
+                if text:
+                    caption = text + footer
+                    if len(caption) <= 1024:
+                        await _send_media(bot, chat_id=user_id,
+                                          file_id=file_id,
+                                          file_type=file_type,
+                                          caption=caption)
+                    else:
+                        await _send_media(bot, chat_id=user_id,
+                                          file_id=file_id,
+                                          file_type=file_type, caption=text)
+                        await bot.send_message(chat_id=user_id,
+                                               text=footer.strip())
+                else:
+                    await _send_media(bot, chat_id=user_id, file_id=file_id,
+                                      file_type=file_type, caption=None)
+                    await bot.send_message(chat_id=user_id,
+                                           text=footer.strip())
             else:
-                await bot.send_message(chat_id=user_id, text=text)
+                await bot.send_message(chat_id=user_id, text=text + footer)
             delivered_via = "dm"
         except Exception as ex:
             logging.error("админка: support reply DM: %s", ex)
