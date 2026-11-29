@@ -297,11 +297,28 @@ def _unreachable(e: Exception) -> bool:
     return type(e).__name__ == "Forbidden"
 
 
+def _main_footer() -> str:
+    """Приписка к ответу, ушедшему ОСНОВНЫМ ботом.
+
+    Диалога в боте поддержки у человека нет (не писал туда или
+    заблокировал) — ответ из темы дошёл основным ботом, и снизу
+    всегда подсказываем, где продолжить общение.
+    """
+    name = str(load_config().get("support_bot_username") or ""
+               ).strip().lstrip("@")
+    if name:
+        return (f"\n\n✉️ Продолжить общение можно в боте поддержки: "
+                f"@{name}")
+    return ("\n\n✉️ Продолжить общение можно через кнопку "
+            "«🛟 Поддержка» в меню этого бота.")
+
+
 async def _deliver_to_user(context, msg, user_id: int) -> str:
     """Доставка ответа из темы человеку.
 
     "support" — ушло ботом поддержки; "main" — бот поддержки
-    заблокирован, ушло основным ботом; "failed" — не ушло никак.
+    заблокирован, ушло основным ботом (снизу — приписка, где
+    продолжить общение); "failed" — не ушло никак.
     """
     try:
         await msg.copy(chat_id=user_id)
@@ -315,9 +332,30 @@ async def _deliver_to_user(context, msg, user_id: int) -> str:
         log.error("user %s blocked support bot, main bot token missing", user_id)
         return "failed"
     try:
-        await main_bot.copy_message(
-            chat_id=user_id, from_chat_id=msg.chat_id,
-            message_id=msg.message_id)
+        footer = _main_footer()
+        if msg.text:
+            # Копия текст не дополнить — шлём текстом с припиской.
+            await main_bot.send_message(
+                chat_id=user_id, text=msg.text + footer)
+        elif msg.caption is not None:
+            caption = msg.caption or ""
+            new_caption = (caption + footer) if caption else footer.strip()
+            if len(new_caption) <= 1024:
+                await main_bot.copy_message(
+                    chat_id=user_id, from_chat_id=msg.chat_id,
+                    message_id=msg.message_id, caption=new_caption)
+            else:
+                await main_bot.copy_message(
+                    chat_id=user_id, from_chat_id=msg.chat_id,
+                    message_id=msg.message_id)
+                await main_bot.send_message(
+                    chat_id=user_id, text=footer.strip())
+        else:
+            await main_bot.copy_message(
+                chat_id=user_id, from_chat_id=msg.chat_id,
+                message_id=msg.message_id)
+            await main_bot.send_message(
+                chat_id=user_id, text=footer.strip())
         return "main"
     except Exception as e:
         if not _unreachable(e):
