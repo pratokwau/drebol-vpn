@@ -1560,7 +1560,12 @@ async def site_cert(request):
 
 
 async def site_check(request):
-    """Диагностика сайта — та же, что кнопка «Проверить» в ТГ."""
+    """Диагностика сайта — та же, что кнопка «Проверить» в ТГ.
+
+    При неудаче diagnose() текст ошибки отдаётся в поле error —
+    как в handle_site_check, а не выбрасывается: раньше фронт
+    рисовал пустую таблицу, а исключение давало голый 502.
+    """
     try:
         await _require_actor(request)
     except Exception:
@@ -1569,8 +1574,16 @@ async def site_check(request):
         res = await site_mod.diagnose()
     except Exception as ex:
         logging.error("админка: site diagnose: %s", ex)
-        return _json_error("check_failed", 502)
-    return web.json_response({"ok": bool(res.get("ok")),
+        return web.json_response({"ok": False,
+                                  "error": str(ex)[:300],
+                                  "data": {},
+                                  "site": _site_snapshot()})
+    if not res.get("ok"):
+        return web.json_response({"ok": False,
+                                  "error": str(res.get("error") or "")[:300],
+                                  "data": {},
+                                  "site": _site_snapshot()})
+    return web.json_response({"ok": True,
                               "data": res.get("data") or {},
                               "site": _site_snapshot()})
 

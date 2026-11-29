@@ -5323,15 +5323,75 @@ $("btn-site-cert").onclick = async function(){
     loadSite();
   } else if (r.status !== 0) renderOut("ss2-out", r.data);
 };
-$("btn-site-check").onclick = async function(){
+function siteCheckMark(ok){ return ok ? "✅" : "❌"; }
+function renderSiteCheck(d){
+  // Тот же разбор, что handle_site_check в ТГ: галочки по шагам
+  // и причина по первому невыполненному шагу, а не сырой дамп ключей.
+  if (!d || !d.ok) {
+    return "<p>❌ <b>Не получилось проверить</b></p>"
+      + "<blockquote><code>" + esc((d && d.error) || "проверка не удалась") + "</code></blockquote>"
+      + '<div class="btnrow"><button class="ghost" data-act="site-check-again">🔄 Проверить снова</button></div>';
+  }
+  const data = d.data || {};
+  const domain = data.domain || (d.site && d.site.domain) || "";
+  const ip = data.ip || "?";
+  const dns = data.dns || "";
+  const cert = data.cert === "yes";
+  const conf443 = (data.nginx443 || "0") !== "0";
+  const listen443 = (data.listen443 || "0") !== "0";
+  const httpsCode = data.https || "-";
+  const httpCode = data.http || "-";
+  const ipTxt = ip === "?" ? "не определён" : ip;
+  const httpsTxt = httpsCode === "-" ? "нет ответа" : httpsCode;
+  const httpTxt = httpCode === "-" ? "нет ответа" : httpCode;
+  const dnsOk = Boolean(dns) && ip !== "?" && dns.split(" ").indexOf(ip) !== -1;
+  let h = "";
+  if (!domain) {
+    h += "<p>❌ <b>Домен не задан</b></p>"
+      + "<p>По IP сертификат не выпустить — HTTPS бывает только с доменом.</p>"
+      + "<p>Задай домен, направь его A-запись на <code>" + esc(ipTxt) + "</code> и включи HTTPS.</p>";
+  } else {
+    h += "<p>🌍 <code>" + esc(domain) + "</code> · 🖥 <code>" + esc(ipTxt) + "</code></p>"
+      + '<dl class="kv">'
+      + kvRow(siteCheckMark(dnsOk) + " A-запись", '<span class="mono">' + esc(dns || "не найдена") + "</span>")
+      + kvRow(siteCheckMark(cert) + " Сертификат на сервере", cert ? "есть" : "нет")
+      + kvRow(siteCheckMark(conf443) + " 443 в конфиге nginx", conf443 ? "есть" : "нет")
+      + kvRow(siteCheckMark(listen443) + " nginx слушает 443", listen443 ? "да" : "нет")
+      + kvRow("🌐 Ответ", "http <b>" + esc(httpTxt) + "</b> · https <b>" + esc(httpsTxt) + "</b>")
+      + "</dl>";
+    if (!dnsOk) {
+      h += "<p><b>Причина: домен не смотрит на этот сервер.</b></p>"
+        + "<p>Поправь A-запись у регистратора на IP выше и подожди до часа — потом включи HTTPS.</p>";
+    } else if (!cert) {
+      h += "<p><b>Причина: сертификата нет.</b></p>"
+        + "<p>Нажми «🔒 Включить HTTPS» — теперь домен смотрит куда надо.</p>";
+    } else if (!conf443 || !listen443) {
+      h += "<p><b>Причина: сертификат есть, но nginx его не подхватил.</b></p>"
+        + "<p>Нажми «🔒 Включить HTTPS» — конфиг пропишется заново.</p>";
+    } else if (httpsCode === "200" || httpsCode === "301" || httpsCode === "302") {
+      h += "<p><b>HTTPS работает.</b></p>"
+        + "<p>Если открывается по http — проверь, что заходишь на <code>https://" + esc(domain) + "</code>, а не по IP.</p>";
+    } else {
+      h += "<p><b>Сертификат и конфиг на месте, но сайт по https молчит.</b></p>"
+        + "<p>Обычно мешает закрытый 443 порт у хостера или фаервол.</p>";
+    }
+  }
+  h += '<div class="btnrow">'
+    + (domain ? '<button class="ghost" data-act="site-cert">🔒 Включить HTTPS</button>' : "")
+    + '<button class="ghost" data-act="site-check-again">🔄 Проверить снова</button></div>';
+  return h;
+}
+async function runSiteCheck(){
   const r = await api("/site/check");
   if (r.status !== 200) { renderOut("site-check-out", r.data); return; }
-  const d = r.data.data || {};
-  let h = '<dl class="kv">';
-  Object.keys(d).forEach(function(k){ h += kvRow(esc(k), '<span class="mono">' + esc(String(d[k])) + "</span>"); });
-  $("site-check-out").innerHTML = h + "</dl>";
+  $("site-check-out").innerHTML = renderSiteCheck(r.data);
+  const certBtn = document.querySelector('#site-check-out [data-act="site-cert"]');
+  if (certBtn) certBtn.onclick = function(){ $("btn-site-cert").click(); };
+  const againBtn = document.querySelector('#site-check-out [data-act="site-check-again"]');
+  if (againBtn) againBtn.onclick = runSiteCheck;
   loadSite();
-};
+}
+$("btn-site-check").onclick = runSiteCheck;
 $("btn-site-show").onclick = function(){ loadSite(); };
 let siteLoaded = false;
 document.querySelector('[data-nav="site"]').addEventListener("click", function(){
