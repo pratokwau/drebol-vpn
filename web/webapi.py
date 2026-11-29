@@ -527,6 +527,33 @@ async def _latest_pending(tg_id: int, devices: bool) -> tuple | None:
             return await cur.fetchone()
 
 
+async def _pending_discount(tg_id: int) -> tuple:
+    """Висящий промокод на скидку — (код, процент) или (None, 0).
+
+    Подарочные дни (kind=days) в pending не живут: в боте они
+    начисляются сразу при вводе, а висящий здесь код — остаток от
+    кабинета до фикса. Такой код снимаем, как бот снимает ставший
+    невалидным промокод, чтобы он не сгорел при оплате без начисления
+    дней. Невалидный промокод — тоже (None, 0), как раньше.
+    """
+    from paidsub.handlers import validate_promo
+    from paidsub.storage import (get_paid_sub_by_tg_id, get_pending_promo,
+                                 update_paid_sub_field)
+    pending = await get_pending_promo(tg_id)
+    if not pending:
+        return None, 0
+    promo, _err = await validate_promo(pending, tg_id)
+    if not promo:
+        return None, 0
+    kind = promo[8] if len(promo) > 8 else "percent"
+    if kind == "days":
+        row = await get_paid_sub_by_tg_id(tg_id)
+        if row:
+            await update_paid_sub_field(row[0], "pending_promo", None)
+        return None, 0
+    return promo[1], int(promo[2])
+
+
 # ── Продление ────────────────────────────────────────────────────────────────
 
 async def _renew_quote(tg_id: int, tariff: tuple) -> dict:
@@ -535,9 +562,9 @@ async def _renew_quote(tg_id: int, tariff: tuple) -> dict:
     висящий промокод из бота, если он есть и ещё действует. Скидка, как
     и в боте, считается только от тарифа, а не от мест."""
     from config import load_config
-    from paidsub.handlers import apply_discount, validate_promo
+    from paidsub.handlers import apply_discount
     from paidsub.time_parser import fmt_duration
-    from paidsub.storage import base_hwid, get_paid_sub_by_tg_id, get_pending_promo
+    from paidsub.storage import base_hwid, get_paid_sub_by_tg_id
     row = await get_paid_sub_by_tg_id(tg_id)
     cfg = load_config()
     dev_price = int(cfg.get("device_price", 0) or 0)
@@ -548,15 +575,9 @@ async def _renew_quote(tg_id: int, tariff: tuple) -> dict:
         dev_price = 0
     devices = max(0, min(bought, dev_max if dev_price else 0))
     base_price = int(tariff[3])
-    promo_code = None
-    promo_percent = 0
-    pending = await get_pending_promo(tg_id)
-    if pending:
-        promo, _err = await validate_promo(pending, tg_id)
-        if promo:
-            promo_code = promo[1]
-            promo_percent = int(promo[2])
-            base_price = apply_discount(base_price, promo[2])
+    promo_code, promo_percent = await _pending_discount(tg_id)
+    if promo_code:
+        base_price = apply_discount(base_price, promo_percent)
     return {"price": base_price + devices * dev_price,
             "seconds": int(tariff[2]), "name": fmt_duration(int(tariff[2])),
             "kind": "period_dev" if dev_price else "period", "extra": devices,
@@ -568,19 +589,12 @@ async def _gift_quote(tg_id: int, tariff: tuple) -> dict:
     """Цена подарка — как в боте (handle_pay_invoice с gift_tg_id):
     тариф минус висящий промокод дарителя, без устройств: подарок —
     только срок, места друг докупит себе сам."""
-    from paidsub.handlers import apply_discount, validate_promo
+    from paidsub.handlers import apply_discount
     from paidsub.time_parser import fmt_duration
-    from paidsub.storage import get_pending_promo
     base_price = int(tariff[3])
-    promo_code = None
-    promo_percent = 0
-    pending = await get_pending_promo(tg_id)
-    if pending:
-        promo, _err = await validate_promo(pending, tg_id)
-        if promo:
-            promo_code = promo[1]
-            promo_percent = int(promo[2])
-            base_price = apply_discount(base_price, promo[2])
+    promo_code, promo_percent = await _pending_discount(tg_id)
+    if promo_code:
+        base_price = apply_discount(base_price, promo_percent)
     return {"price": base_price, "seconds": int(tariff[2]),
             "name": fmt_duration(int(tariff[2])),
             "promo_code": promo_code, "promo_percent": promo_percent}
@@ -1124,8 +1138,11 @@ def build_app():
 
     async def promo_apply(request):
         """Ввод промокода в кабинете — та же валидация, что в боте.
-        Код сохраняется как pending: скидку подхватит _renew_quote,
-        а при оплате промокод отметится использованным, как в боте."""
+        Скидочный код сохраняется как pending: скидку подхватит
+        _renew_quote, а при оплате промокод отметится использованным.
+        Подарочные дни (kind=days) начисляются сразу, как в боте
+        (handlers/messages.py: вход промокода): платить за них не нужно,
+        в pending такой код не попадает."""
         tg_id = await session_user(request)
         if not tg_id:
             return web.json_response({"error": "no_session"}, status=401)
@@ -1151,9 +1168,29 @@ def build_app():
         if not promo:
             return web.json_response(
                 {"error": "promo_invalid", "message": err or ""}, status=422)
+        kind = promo[8] if len(promo) > 8 else "percent"
+        if kind == "days":
+            # Подарочные дни начисляем сразу — платить за них не нужно,
+            # ровно как в боте. Неудача — код не сгорает: промокод
+            # не записывается ни в pending, ни в использования.
+            from features.promos import apply_days
+            from paidsub.storage import record_promo_use
+            days = int(promo[9]) if len(promo) > 9 and promo[9] else 0
+            res = await apply_days(tg_id, days)
+            if not res.get("ok"):
+                return web.json_response(
+                    {"error": "days_failed",
+                     "message": "Не получилось начислить дни. Промокод "
+                                "не сгорел — напишите в поддержку, "
+                                "начислим вручную."}, status=502)
+            await record_promo_use(promo[1], tg_id)
+            return web.json_response(
+                {"ok": True, "code": promo[1], "kind": "days",
+                 "days": days, "until": res.get("until")})
         await update_paid_sub_field(row[0], "pending_promo", promo[1])
         return web.json_response(
-            {"ok": True, "code": promo[1], "percent": int(promo[2])})
+            {"ok": True, "code": promo[1], "kind": "percent",
+             "percent": int(promo[2])})
 
     async def promo_remove(request):
         """Снять висящий промокод, чтобы продление считалось без скидки."""

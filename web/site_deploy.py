@@ -1621,6 +1621,8 @@ body.tg-fullscreen .tabs { top:96px; }
  }
  // Промокод при продлении: валидация и скидка — те же, что в боте;
  // применённый код становится pending и учитывается в ценах тарифов.
+ // Подарочные дни начисляются сразу, как в боте: тост о подарке
+ // и полная перезагрузка — профиль покажет новый срок.
  function applyPromo() {
    var inp = document.getElementById("promo-input");
    var code = inp ? inp.value.trim() : "";
@@ -1628,8 +1630,14 @@ body.tg-fullscreen .tabs { top:96px; }
    api("/api/promo/apply", {method: "POST", body: JSON.stringify({code: code})})
      .then(function (r) {
        if (r.status === 200) {
-         toast("Промокод применён: −" + r.data.percent + "%");
          haptic();
+         if (r.data.kind === "days") {
+           toast("🎁 Подарок получен! Начислено дней: " + r.data.days +
+                 " · Подписка до: " + r.data.until);
+           load(true);
+           return;
+         }
+         toast("Промокод применён: −" + r.data.percent + "%");
          loadRenew();
          return;
        }
