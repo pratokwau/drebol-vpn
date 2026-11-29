@@ -202,6 +202,102 @@ def _fmt_bytes(value) -> str:
     return f"{b:.2f} ТБ"
 
 
+# ── Устройства: как в боте (handlers/user.py handle_my_devices) ─────────────
+# Панель кладёт название приложения по-разному (userAgent, appName…),
+# поэтому ищем по всему; та же таблица, что в боте, — дословно.
+_DEVICE_APPS = (
+    ("happ", "Happ"), ("incy", "INCY"), ("hiddify", "Hiddify"),
+    ("streisand", "Streisand"), ("shadowrocket", "Shadowrocket"),
+    ("v2rayng", "v2RayNG"), ("v2rayn", "v2RayN"), ("v2box", "V2Box"),
+    ("nekobox", "NekoBox"), ("nekoray", "NekoRay"), ("sing-box", "sing-box"),
+    ("singbox", "sing-box"), ("clash", "Clash"), ("foxray", "FoXray"),
+    ("karing", "Karing"), ("exclave", "Exclave"), ("throne", "Throne"),
+    ("husi", "Husi"), ("loon", "Loon"), ("stash", "Stash"), ("quantumult", "Quantumult"),
+)
+
+_DEVICE_OS_ICONS = (("ios", "🍎"), ("mac", "🍎"), ("iphone", "🍎"), ("ipad", "🍎"),
+                    ("android", "🤖"), ("windows", "🪟"), ("win", "🪟"),
+                    ("linux", "🐧"), ("tv", "📺"))
+
+
+def _device_pick(item: dict, *keys) -> str:
+    for k in keys:
+        val = item.get(k)
+        if val:
+            return str(val).strip()
+    return ""
+
+
+def _device_app(item: dict) -> str:
+    """Каким приложением подключались — Happ, INCY и так далее."""
+    blob = " ".join(str(item.get(k, "")) for k in
+                    ("userAgent", "user_agent", "ua", "appName", "app", "client",
+                     "clientName", "deviceApp", "software", "platform")).lower()
+    for needle, name in _DEVICE_APPS:
+        if needle in blob:
+            return name
+    # «Happ/2.1.0 (iPhone)» — берём то, что стоит до слеша
+    raw = _device_pick(item, "userAgent", "user_agent", "ua", "appName", "client")
+    head = raw.split("/")[0].strip()
+    return head if 1 < len(head) <= 20 else ""
+
+
+def _device_title(item: dict) -> str:
+    """Что за устройство: модель и система, насколько панель их знает."""
+    model = _device_pick(item, "deviceModel", "model", "deviceName", "device", "name")
+    system = _device_pick(item, "deviceOs", "os", "osVersion", "system", "platform")
+    parts = [p for p in (model, system) if p]
+    # «Windows 11 · Windows» или «iPhone · iPhone 15» — оставляем подробное
+    if len(parts) == 2:
+        a, b = parts[0].lower(), parts[1].lower()
+        if a in b:
+            parts.pop(0)
+        elif b in a:
+            parts.pop(1)
+    return " · ".join(parts) or "устройство"
+
+
+def _device_os_icon(text: str) -> str:
+    low = text.lower()
+    for needle, icon in _DEVICE_OS_ICONS:
+        if needle in low:
+            return icon
+    return "📱"
+
+
+def _device_when(value) -> str:
+    """Когда устройство было на связи.
+
+    Панель отдаёт то миллисекунды, то секунды, то строку с датой —
+    разбираем все варианты, а непонятное просто не показываем.
+    """
+    if value in (None, "", 0, "0"):
+        return ""
+    try:
+        num = int(float(value))
+        # секунды это или миллисекунды — видно по порядку числа
+        if num > 10 ** 12:
+            num //= 1000
+        if num <= 0:
+            return ""
+        dt = datetime.fromtimestamp(num)
+    except (TypeError, ValueError, OSError, OverflowError):
+        text = str(value).strip().replace("T", " ")[:19]
+        for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%d.%m.%Y %H:%M:%S",
+                    "%d.%m.%Y %H:%M", "%Y-%m-%d"):
+            try:
+                dt = datetime.strptime(text, fmt)
+                break
+            except ValueError:
+                continue
+        else:
+            return ""
+    today = datetime.now().date()
+    if dt.date() == today:
+        return f"сегодня в {dt.strftime('%H:%M')}"
+    return dt.strftime("%d.%m в %H:%M")
+
+
 async def profile(tg_id: int) -> dict:
     """Всё, что кабинет показывает человеку о нём самом."""
     from features.blacklist import entry as bl_entry, public_reason
@@ -409,11 +505,18 @@ async def profile(tg_id: int) -> dict:
     hw = await get_client_hwids(email)
     if hw.get("ok"):
         for d in hw.get("items", [])[:20]:
+            # Приложение, заголовок и время — как в боте (handle_my_devices):
+            # userAgent раньше терялся, и устройства выглядели безликими.
+            _title = _device_title(d)
             out["devices"].append({
                 "id": str(d.get("id") or ""),
                 "model": d.get("deviceModel") or d.get("platform") or "Устройство",
                 "platform": d.get("platform") or "",
                 "seen": str(d.get("lastSeen") or "")[:16].replace("T", " "),
+                "app": _device_app(d),
+                "title": _title,
+                "icon": _device_os_icon(_title),
+                "seen_text": _device_when(d.get("lastSeen")),
             })
     # Докупка мест: страница показывает сценарий, только когда он реален —
     # цена задана, лимит конечен и потолок докупа ещё не выбран.

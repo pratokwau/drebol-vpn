@@ -924,6 +924,21 @@ body.tg-fullscreen .tabs { top:96px; }
           '<button class="btn btn-ghost" type="button" onclick="' + fn + '()">Повторить</button>';
  }
 
+ // Строка устройства — как в боте (handle_my_devices): заголовок
+ // «модель · система», приложение из userAgent и «был сегодня в …».
+ function deviceRow(x) {
+   var title = x.title || x.model || "Устройство";
+   var isPhone = /iphone|android|ios|phone/i.test(x.platform || title || "");
+   var when = x.seen_text ? "был " + x.seen_text
+                           : (x.seen ? fmtDate(x.seen) || x.seen : "");
+   var small = [x.app ? "📲 " + x.app : "", when].filter(function (s) { return s; }).join(" · ")
+               || "был недавно";
+   return '<div class="dev"><span class="dico">' + (isPhone ? ICON.phone : ICON.monitor) +
+          '</span><div class="dbody"><b>' + esc(title) + "</b><small>" + esc(small) + "</small></div>" +
+          '<button class="btn-mini" type="button" data-del="' + esc(x.id) +
+          '" data-name="' + esc(x.model || title) + '">Отключить</button></div>';
+ }
+
  function render(p) {
    document.getElementById("login").className = "hide";
    document.getElementById("app").className = "";
@@ -1082,13 +1097,7 @@ body.tg-fullscreen .tabs { top:96px; }
    }
 
    // Устройства: каждое можно отключить прямо здесь
-   var devList = (p.devices || []).map(function (x) {
-     var isPhone = /iphone|android|ios|phone/i.test(x.platform || x.model || "");
-     return '<div class="dev"><span class="dico">' + (isPhone ? ICON.phone : ICON.monitor) + '</span><div class="dbody"><b>' + esc(x.model) + "</b><small>" +
-            esc(x.seen ? fmtDate(x.seen) || x.seen : "был недавно") + "</small></div>" +
-            '<button class="btn-mini" type="button" data-del="' + esc(x.id) +
-            '" data-name="' + esc(x.model) + '">Отключить</button></div>';
-   }).join("");
+   var devList = (p.devices || []).map(deviceRow).join("");
    out.push('<div data-sec="devices"><div class="card">' + title("dev", "Мои устройства") +
             '<p class="card-sub">Подключено: ' + (p.devices ? p.devices.length : 0) +
             (s.devices_limit ? " из " + esc(s.devices_limit) : "") +
