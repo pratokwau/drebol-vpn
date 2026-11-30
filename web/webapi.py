@@ -1025,12 +1025,22 @@ def build_app():
         password = str(body.get("password") or "")
         if not email or not code or len(password) < 8 or len(password) > 128:
             return web.json_response({"error": "bad_request"}, status=400)
+        # Как у входа по паролю: 5 неверных кодов за 15 минут — и почта
+        # временно закрыта. Иначе 6-значный код можно перебирать: соседние
+        # auth_password/auth_forgot защищены капчей и _pw_locked, а reset
+        # был голым (неверная попытка — просто 401, код остаётся живым).
+        key = "reset:" + email
+        if _pw_locked(key):
+            return web.json_response({"error": "too_many"}, status=429)
         row = await get_user_by_login_email(email)
         if not row:
+            _pw_fail_hit(key)
             return web.json_response({"error": "bad_code"}, status=401)
         reset = await password_reset_get(row[0])
         if not reset or not check_secret(code, reset[1]):
+            _pw_fail_hit(key)
             return web.json_response({"error": "bad_code"}, status=401)
+        _pw_fail_clear(key)
         await password_reset_use(reset[0])
         await set_password_hash(row[0], hash_secret(password))
         await web_sessions_drop_user(row[0])

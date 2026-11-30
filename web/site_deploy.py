@@ -2516,6 +2516,7 @@ body.tg-fullscreen .tabs { top:96px; }
              return;
            }
            if (r.status === 401) { say("Неверный код. Проверьте и попробуйте ещё раз."); return; }
+           if (r.status === 429) { say("Слишком много неверных попыток. Подождите 15 минут."); return; }
            fail("сменить пароль", "ответ " + r.status);
          })
          .catch(function (e) { fail("связаться с кабинетом", e); });

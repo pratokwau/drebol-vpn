@@ -518,18 +518,26 @@ async def muse_login(request):
         admin_session_new,
     )
     target = None
-    for row in await admin_account_list():
-        # (id, email, role, created_by, created_at, last_login, disabled)
-        if not row[6]:
-            target = row
-            break
-    if target is None:
+    try:
+        for row in await admin_account_list():
+            # (id, email, role, created_by, created_at, last_login, disabled)
+            if not row[6]:
+                target = row
+                break
+        if target is None:
+            raise web.HTTPNotFound()
+        account_id = int(target[0])
+        await admin_account_touch_login(account_id)
+        token = await admin_session_new(
+            account_id, None, _client_ip(request),
+            request.headers.get("User-Agent", ""))
+    except web.HTTPNotFound:
+        raise
+    except Exception:
+        # Падение БД — тоже 404, как всё остальное здесь: токен уже
+        # проверен, а отличать «нет аккаунта» от «БД недоступна» снаружи
+        # незачем (тот же класс, что чинил проход 95 в console_ws).
         raise web.HTTPNotFound()
-    account_id = int(target[0])
-    await admin_account_touch_login(account_id)
-    token = await admin_session_new(
-        account_id, None, _client_ip(request),
-        request.headers.get("User-Agent", ""))
     actor = {"kind": "muse", "account_id": account_id, "email": target[1]}
     try:
         await _audit(actor, "login", "token link")
