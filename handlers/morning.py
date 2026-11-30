@@ -216,6 +216,32 @@ async def _netcheck_section(cfg: dict) -> tuple[str | None, bool]:
         lines.append(f"⚠️ Списки РКН: не проверено целей: {error}")
     else:
         lines.append("✅ В списках никого нет.")
+    # Сканеры Cheburcheck (/probe) — только при заданном токене;
+    # сбой слоя сводку не роняет и отдельной строки не плодит.
+    try:
+        if cc.api_token():
+            pres = await cc.probe_all()
+            if pres:
+                p_blocked, p_partial, p_ok, _p_other = \
+                    cc.probe_summarize(pres)
+                lines.append(f"🔎 Сканеры ТСПУ (Cheburcheck): чисто "
+                             f"{p_ok} из {len(pres)}")
+                pproblems = []
+                for r in pres:
+                    if r.get("state") in ("blocked", "partial"):
+                        counts = r.get("verdicts") or {}
+                        hard = (counts.get("tspu_block", 0)
+                                + counts.get("sni_block", 0))
+                        pproblems.append(
+                            f"{r['label']}: блок у {hard} из "
+                            f"{r.get('probes') or 0} сканеров")
+                if pproblems:
+                    lines.append("🔴 <b>Сканеры видят блок:</b> "
+                                 + "; ".join(pproblems))
+                elif not p_blocked and not p_partial:
+                    lines.append("✅ Сканеры блоков ТСПУ/SNI не видят.")
+    except Exception:
+        pass
     return "\n".join(lines), True
 
 

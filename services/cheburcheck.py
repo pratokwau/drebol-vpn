@@ -1,13 +1,28 @@
 """Проверка наших доменов и IP по спискам блокировок — Cheburcheck.
 
-Единственный слой проверки операторов (handlers/netcheck.py):
-статус доменов и IP прямых хостов по спискам блокировок РКН/ТСПУ —
-цель в списках, заблокированные подсети, дневные счётчики жалоб.
+Слои проверки операторов (handlers/netcheck.py):
+1. Статус доменов и IP прямых хостов по спискам блокировок
+   РКН/ТСПУ — цель в списках, заблокированные подсети, дневные
+   счётчики жалоб (check_all).
+2. Сетевые сканеры /probe (probe_all): живые пробы из сетей
+   российских провайдеров с вердиктами tspu_block / sni_block /
+   dns_spoofing / cdn_block. Требуют API-токен (config.json,
+   ключ netcheck.cheburcheck_token; токен задал пользователь
+   2026-11-30, в код и репозиторий он не попадает). Нет токена —
+   слой молча выключен, списки работают как раньше.
 
 API: GET https://cheburcheck.ru/api/v1/check?target=<домен|IPv4>.
 Авторизация для /check НЕ требуется (публичный эндпоинт, см.
-https://cheburcheck.ru/kb/api). Сетевые сканеры (/probe, вердикты
-tspu_block/sni_block) требуют API-токен и сюда сознательно не входят.
+https://cheburcheck.ru/kb/api). Для /probe сначала берётся id из
+ответа /check, затем GET /probe/<id> с заголовком
+Authorization: Bearer <токен>, ответы — SSE-поток до события done.
+Вердикты сканеров (методика — cheburcheck.ru/kb/probing): для
+домена сканер подставляет имя в SNI на контрольных и CDN-хостах и
+сверяет DNS; для IP — TCP-трассировка сразу за прыжком DPI
+(tspu_block = ни одного ответа за DPI). cdn_block означает блок
+на зарубежных CDN при доступности на контрольных хостах — это
+сигнал про имя, а не про наш сервер. Результаты сканеров кешируются
+сервисом на 3 часа.
 
 ВАЖНО про лимиты: у /check жёсткий рейт-лимит — пачка параллельных
 запросов ловит HTTP 429, и цель остаётся «не проверенной» (так
@@ -34,9 +49,13 @@ tspu_block/sni_block) требуют API-токен и сюда сознател
 from __future__ import annotations
 
 import asyncio
+import json
 import socket
+from urllib.parse import quote
 
 import aiohttp
+
+from config import load_config
 
 API_BASE = "https://cheburcheck.ru/api/v1"
 
@@ -176,3 +195,194 @@ def summarize(results: list[dict]) -> tuple[int, int, int, int]:
         else:
             error += 1
     return ok, blocked, unknown, error
+
+
+# --- Сетевые сканеры (/probe) -------------------------------------------
+# Лимиты у /probe заметно жёстче, чем у /check: два запуска подряд
+# без паузы ловят 429 (проверено 2026-11-30). Поэтому цели идут по
+# одной с большой паузой, а 429/5xx до открытия потока повторяются
+# с длинным бэкоффом. Один полный проход — 8 целей (домен и IP
+# каждого прямого хоста); повторный в течение 3 часов отвечает
+# из кеша сервиса (cached=true) и проходит быстро.
+
+_PROBE_PAUSE = 15.0             # пауза между целями сканеров, секунды
+_PROBE_BACKOFF = [30, 60, 120]  # повторы при 429/5xx до открытия потока
+_PROBE_SOCK_READ = 200          # потолок ожидания событий потока
+
+_HARD_BLOCKS = ("tspu_block", "sni_block")
+
+
+def api_token() -> str:
+    """API-токен Cheburcheck из config.json (netcheck.cheburcheck_token).
+
+    Токен живёт только в серверном config.json. Пустой — слой
+    сканеров выключен.
+    """
+    try:
+        cfg = load_config()
+    except Exception:
+        return ""
+    net = cfg.get("netcheck") or {}
+    return str(net.get("cheburcheck_token") or "").strip()
+
+
+async def _get_check_id(session: aiohttp.ClientSession,
+                        target: str) -> str | None:
+    """id контекста проверки из /check (нужен для /probe) или None."""
+    for attempt in range(_MAX_ATTEMPTS):
+        pause = None
+        try:
+            async with session.get(f"{API_BASE}/check",
+                                   params={"target": target},
+                                   timeout=_TIMEOUT) as resp:
+                if resp.status == 200:
+                    body = await resp.json(content_type=None)
+                    if isinstance(body, dict) and body.get("id"):
+                        return str(body["id"])
+                    return None
+                if resp.status == 404:
+                    return None
+                if resp.status == 429 or resp.status >= 500:
+                    pause = _retry_pause(resp, attempt)
+                else:
+                    return None
+        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
+            pause = _BACKOFF[min(attempt, len(_BACKOFF) - 1)]
+        if attempt < _MAX_ATTEMPTS - 1:
+            await asyncio.sleep(
+                pause if pause is not None
+                else _BACKOFF[min(attempt, len(_BACKOFF) - 1)])
+    return None
+
+
+async def _probe_stream(session: aiohttp.ClientSession, token: str,
+                        cid: str) -> tuple[int, list[dict]]:
+    """Один заход SSE /probe: (HTTP-статус, список result-событий)."""
+    url = f"{API_BASE}/probe/{quote(cid, safe='')}"
+    headers = {"Authorization": f"Bearer {token}",
+               "Accept": "text/event-stream"}
+    timeout = aiohttp.ClientTimeout(total=None, sock_read=_PROBE_SOCK_READ)
+    results: list[dict] = []
+    async with session.get(url, headers=headers, timeout=timeout) as resp:
+        if resp.status != 200:
+            return resp.status, results
+        event = ""
+        async for raw in resp.content:
+            line = raw.decode("utf-8", "replace").strip()
+            if line.startswith("event:"):
+                event = line[6:].strip()
+            elif line.startswith("data:"):
+                try:
+                    obj = json.loads(line[5:].strip())
+                except ValueError:
+                    continue
+                if event == "result" and isinstance(obj, dict):
+                    results.append(obj)
+                elif event == "done":
+                    break
+    return 200, results
+
+
+def _probe_parse(out: dict, results: list[dict]) -> dict:
+    """Агрегат вердиктов сканеров по одной цели.
+
+    Состояния: blocked — блок ТСПУ/SNI у большинства сканеров;
+    partial — признаки блока хотя бы у одного; dns — подмена DNS
+    у большинства; cdn — блок на зарубежных CDN у большинства
+    (на контрольных хостах цель доступна); ok — доступна у
+    большинства; uncertain — ответы противоречивы.
+    """
+    counts: dict[str, int] = {}
+    for r in results:
+        for v in r.get("verdicts") or []:
+            key = str(v)
+            counts[key] = counts.get(key, 0) + 1
+    total = len(results)
+    if not total:
+        return {**out, "state": "error", "error": "сканеры не ответили"}
+    majority = total // 2 + 1
+    hard = sum(counts.get(v, 0) for v in _HARD_BLOCKS)
+    good = counts.get("ok", 0) + counts.get("whitelist", 0)
+    if hard >= majority:
+        state = "blocked"
+    elif hard > 0:
+        state = "partial"
+    elif counts.get("dns_spoofing", 0) >= majority:
+        state = "dns"
+    elif counts.get("cdn_block", 0) >= majority:
+        state = "cdn"
+    elif good >= majority:
+        state = "ok"
+    else:
+        state = "uncertain"
+    return {**out, "state": state, "verdicts": counts, "probes": total,
+            "cached": any(bool(r.get("cached")) for r in results)}
+
+
+async def _probe_one(session: aiohttp.ClientSession, token: str,
+                     label: str, target: str, shown: str) -> dict:
+    """Одна цель сканеров: /check за id, затем SSE /probe."""
+    out = {"label": label, "target": target, "shown": shown}
+    cid = await _get_check_id(session, target)
+    if not cid:
+        return {**out, "state": "error",
+                "error": "нет контекста проверки"}
+    last = "нет ответа"
+    for attempt in range(1 + len(_PROBE_BACKOFF)):
+        try:
+            status, results = await _probe_stream(session, token, cid)
+        except (aiohttp.ClientError, asyncio.TimeoutError):
+            status, results = 0, []
+        if status == 200:
+            return _probe_parse(out, results)
+        if status:
+            last = f"HTTP {status}"
+        if status in (401, 403):
+            return {**out, "state": "error",
+                    "error": "токен сканеров отклонён"}
+        if status and status != 429 and status < 500:
+            return {**out, "state": "error", "error": last}
+        if attempt < len(_PROBE_BACKOFF):
+            await asyncio.sleep(_PROBE_BACKOFF[attempt])
+    return {**out, "state": "error", "error": last}
+
+
+async def probe_all() -> list[dict] | None:
+    """Сканеры по доменам и IP прямых хостов.
+
+    None — токен не задан, слой выключен. Цели — по одной, с
+    паузами и повторами при лимитах, как и /check выше.
+    """
+    token = api_token()
+    if not token:
+        return None
+    jobs: list[tuple[str, str, str]] = []  # (label, target, shown)
+    for label, host in DIRECT_HOSTS:
+        jobs.append((label, host, host))
+        ip = await _resolve_ipv4(host)
+        if ip:
+            jobs.append((f"{label} · IP", ip, f"{host} · {ip}"))
+    results = []
+    async with aiohttp.ClientSession(trust_env=True) as session:
+        for i, (label, target, shown) in enumerate(jobs):
+            if i:
+                await asyncio.sleep(_PROBE_PAUSE)
+            results.append(await _probe_one(session, token,
+                                            label, target, shown))
+    return results
+
+
+def probe_summarize(results: list[dict]) -> tuple[int, int, int, int]:
+    """(blocked, partial, ok, прочее) по целям сканеров."""
+    blocked = partial = ok = other = 0
+    for r in results:
+        state = r.get("state")
+        if state == "blocked":
+            blocked += 1
+        elif state == "partial":
+            partial += 1
+        elif state == "ok":
+            ok += 1
+        else:
+            other += 1
+    return blocked, partial, ok, other
