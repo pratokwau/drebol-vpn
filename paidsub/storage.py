@@ -647,7 +647,8 @@ async def promo_users(code: str, limit: int = 20) -> list:
 
 
 async def promo_set(promo_id: int, field: str, value):
-    if field not in ("expires_at", "max_uses", "first_only", "note"):
+    if field not in ("expires_at", "max_uses", "first_only", "note",
+                     "owner_tg_id"):
         return
     async with aiosqlite.connect(DB_PATH) as db:
         await db.execute(f"UPDATE promo_codes SET {field} = ? WHERE id = ?", (value, promo_id))

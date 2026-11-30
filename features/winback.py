@@ -46,9 +46,17 @@ async def _send_wave(bot, tg_id: int, stage: int, percent: int, life_days: int) 
 
     code = code_for(tg_id, stage)
     until = (datetime.now() + timedelta(days=life_days)).strftime(DATE_FMT)
-    if not await get_promo(code):
+    existing = await get_promo(code)
+    if not existing:
         await create_promo(code, percent, until, owner_tg_id=tg_id,
                            max_uses=1, note="Возврат ушедших", source="winback")
+    elif len(existing) > 6 and (existing[6] is None
+                                or int(existing[6]) != int(tg_id)):
+        # Код уже был в базе без владельца или с чужим (например, создан
+        # вручную): привязываем к тому, кому отправляем, иначе личным
+        # он только называется — validate_promo смотрит и в owner_tg_id.
+        from paidsub.storage import promo_set
+        await promo_set(existing[0], "owner_tg_id", tg_id)
 
     head = ("🎯 <b>Возвращайтесь — мы сделали скидку</b>" if stage == 1
             else "🎯 <b>Последнее предложение</b>")

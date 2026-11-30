@@ -2464,6 +2464,13 @@ async def validate_promo(code: str, tg_id: int):
     # личный код работает только у того, кому его выдали
     if owner and int(owner) != int(tg_id):
         return None, "❌ Этот промокод выдан другому пользователю."
+    # Коды возврата BACK<tg_id> и BACK<tg_id>X<волна> личные по построению:
+    # владелец зашит в сам код. Чужой не применит такой код, даже если
+    # запись в базе почему-то окажется без owner_tg_id или с чужим.
+    if code_u.startswith("BACK"):
+        tail = code_u[4:].split("X", 1)[0]
+        if tail.isdigit() and int(tail) != int(tg_id):
+            return None, "❌ Этот промокод выдан другому пользователю."
     if await promo_used_by(code_u, tg_id):
         return None, "❌ Вы уже использовали этот промокод."
     if max_uses and await promo_use_count(code_u) >= int(max_uses):
