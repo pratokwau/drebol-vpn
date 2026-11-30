@@ -406,6 +406,14 @@ def _csv_response(header: list, rows: list, fname: str):
                                  f'attachment; filename="{fname}"'})
 
 
+async def _json_body(request) -> dict:
+    try:
+        body = await request.json()
+    except Exception:
+        return {}
+    return body if isinstance(body, dict) else {}
+
+
 # ── Обработчики ──────────────────────────────────────────────────────────────
 
 async def _require_actor(request):
@@ -432,10 +440,7 @@ async def auth_telegram(request):
     from aiohttp import web
     from core.database import admin_session_new
     from web.webapi import check_webapp, check_widget
-    try:
-        body = await request.json()
-    except Exception:
-        body = {}
+    body = await _json_body(request)
     source = "webapp" if body.get("initData") else "widget"
     who = (check_webapp(body.get("initData")) if source == "webapp"
            else check_widget(body.get("user") or body))
@@ -465,10 +470,7 @@ async def auth_password(request):
         admin_session_new,
     )
     from web.webapi import _valid_email, check_secret
-    try:
-        body = await request.json()
-    except Exception:
-        body = {}
+    body = await _json_body(request)
     email = _valid_email(body.get("email"))
     password = str(body.get("password") or "")
     if not email or not password:
@@ -505,10 +507,7 @@ async def auth_setup(request):
         admin_session_new, admin_setup_token_live, admin_setup_token_use,
     )
     from web.webapi import check_secret, hash_secret
-    try:
-        body = await request.json()
-    except Exception:
-        body = {}
+    body = await _json_body(request)
     token = str(body.get("token") or "")
     password = str(body.get("password") or "")
     if not token or len(password) < 8 or len(password) > 128:
@@ -763,10 +762,7 @@ async def muse_account_create(request):
         return err
     if actor["kind"] != "mark":
         return web.json_response({"error": "mark_only"}, status=403)
-    try:
-        body = await request.json()
-    except Exception:
-        body = {}
+    body = await _json_body(request)
     email = _valid_email(body.get("email"))
     if not email:
         return web.json_response({"error": "bad_email"}, status=400)
@@ -810,10 +806,7 @@ async def muse_account_create_direct(request):
         return err
     if actor["kind"] != "mark":
         return web.json_response({"error": "mark_only"}, status=403)
-    try:
-        body = await request.json()
-    except Exception:
-        body = {}
+    body = await _json_body(request)
     email = _valid_email(body.get("email"))
     password = str(body.get("password") or "")
     confirm = str(body.get("password_confirm") or "")

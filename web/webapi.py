@@ -73,6 +73,8 @@ def _bot_token() -> str:
 
 def check_widget(data: dict) -> dict | None:
     """Данные кнопки «Войти через Telegram». Возвращает профиль или None."""
+    if not isinstance(data, dict):
+        return None
     got = dict(data or {})
     their_hash = str(got.pop("hash", ""))
     if not their_hash or not got.get("id"):
@@ -147,6 +149,14 @@ def check_secret(secret: str, stored: str) -> bool:
         return hmac.compare_digest(dk, want)
     except Exception:
         return False
+
+
+async def _json_body(request) -> dict:
+    try:
+        body = await request.json()
+    except Exception:
+        return {}
+    return body if isinstance(body, dict) else {}
 
 
 def _pw_locked(key: str) -> bool:
@@ -858,10 +868,7 @@ def build_app():
 
     async def auth(request):
         from core.database import web_session_new
-        try:
-            body = await request.json()
-        except Exception:
-            body = {}
+        body = await _json_body(request)
         source = "webapp" if body.get("initData") else "widget"
         who = (check_webapp(body.get("initData"))
                if source == "webapp" else check_widget(body.get("user") or body))
@@ -938,10 +945,7 @@ def build_app():
         """Вход по почте и паролю + капча. Выдаёт ту же сессию, что и Telegram."""
         from config import turnstile_keys
         from core.database import get_user_by_login_email, web_session_new
-        try:
-            body = await request.json()
-        except Exception:
-            body = {}
+        body = await _json_body(request)
         email = _valid_email(body.get("email"))
         password = str(body.get("password") or "")
         if not email or not password:
@@ -980,10 +984,7 @@ def build_app():
         ответ одинаковый, есть такая почта или нет."""
         from config import turnstile_keys
         from core.database import get_user_by_login_email, password_reset_new
-        try:
-            body = await request.json()
-        except Exception:
-            body = {}
+        body = await _json_body(request)
         email = _valid_email(body.get("email"))
         if not email:
             return web.json_response({"error": "bad_request"}, status=400)
@@ -1018,10 +1019,7 @@ def build_app():
         from core.database import (get_user_by_login_email, password_reset_get,
                                    password_reset_use, set_password_hash,
                                    web_sessions_drop_user)
-        try:
-            body = await request.json()
-        except Exception:
-            body = {}
+        body = await _json_body(request)
         email = _valid_email(body.get("email"))
         code = str(body.get("code") or "").strip()
         password = str(body.get("password") or "")
@@ -1044,10 +1042,7 @@ def build_app():
         tg_id = await session_user(request)
         if not tg_id:
             return web.json_response({"error": "no_session"}, status=401)
-        try:
-            body = await request.json()
-        except Exception:
-            body = {}
+        body = await _json_body(request)
         email = _valid_email(body.get("email"))
         if not email:
             return web.json_response({"error": "bad_email"}, status=400)
@@ -1065,10 +1060,7 @@ def build_app():
         tg_id = await session_user(request)
         if not tg_id:
             return web.json_response({"error": "no_session"}, status=401)
-        try:
-            body = await request.json()
-        except Exception:
-            body = {}
+        body = await _json_body(request)
         current = str(body.get("current") or "")
         password = str(body.get("password") or "")
         if len(password) < 8 or len(password) > 128:
@@ -1093,10 +1085,7 @@ def build_app():
         err = _maintenance_error(tg_id, None)
         if err:
             return web.json_response(err, status=503)
-        try:
-            body = await request.json()
-        except Exception:
-            body = {}
+        body = await _json_body(request)
         ref = str(body.get("hwid") or "")
         if not ref:
             return web.json_response({"error": "no_device"}, status=400)
@@ -1325,10 +1314,7 @@ def build_app():
         from features.blacklist import is_blacklisted
         if await is_blacklisted(tg_id):
             return web.json_response({"error": "blocked"}, status=403)
-        try:
-            body = await request.json()
-        except Exception:
-            body = {}
+        body = await _json_body(request)
         code = str(body.get("code") or "").strip()
         if not code or len(code) > 64:
             return web.json_response({"error": "bad_code"}, status=400)
@@ -1389,10 +1375,7 @@ def build_app():
         err = _maintenance_error(tg_id, "payments")
         if err:
             return web.json_response(err, status=503)
-        try:
-            body = await request.json()
-        except Exception:
-            body = {}
+        body = await _json_body(request)
         try:
             tariff_id = int(body.get("tariff_id") or 0)
         except (TypeError, ValueError):
@@ -1700,10 +1683,7 @@ def build_app():
         err = _maintenance_error(tg_id, "payments")
         if err:
             return web.json_response(err, status=503)
-        try:
-            body = await request.json()
-        except Exception:
-            body = {}
+        body = await _json_body(request)
         try:
             tariff_id = int(body.get("tariff_id") or 0)
         except (TypeError, ValueError):
@@ -1808,10 +1788,7 @@ def build_app():
         err = _maintenance_error(tg_id, "payments")
         if err:
             return web.json_response(err, status=503)
-        try:
-            body = await request.json()
-        except Exception:
-            body = {}
+        body = await _json_body(request)
         from features.blacklist import is_blacklisted
         if await is_blacklisted(tg_id):
             return web.json_response({"error": "blocked"}, status=403)
@@ -1837,10 +1814,7 @@ def build_app():
         err = _maintenance_error(tg_id, "payments")
         if err:
             return web.json_response(err, status=503)
-        try:
-            body = await request.json()
-        except Exception:
-            body = {}
+        body = await _json_body(request)
         try:
             tariff_id = int(body.get("tariff_id") or 0)
             gift_tg = int(body.get("tg_id") or 0)
@@ -1923,10 +1897,7 @@ def build_app():
         err = _maintenance_error(tg_id, "payments")
         if err:
             return web.json_response(err, status=503)
-        try:
-            body = await request.json()
-        except Exception:
-            body = {}
+        body = await _json_body(request)
         try:
             count = int(body.get("count") or 0)
         except (TypeError, ValueError):
