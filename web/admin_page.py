@@ -841,7 +841,7 @@ label.chk input{width:auto;margin:0}
 
       <!-- Проверка операторов -->
       <section id="sec-netcheck" class="page hidden">
-        <div class="card"><h2>Проверка операторов</h2><p class="sub">Доступность доменов у МТС, МегаФона, Билайна, Т2 и Ростелекома (Globalping, без ключа API).</p>
+        <div class="card"><h2>Проверка операторов</h2><p class="sub">Три слоя: порты прямых хостов с домашних сетей (q2ip), списки блокировок (Cheburcheck) и живые пробы сканеров ТСПУ (при заданном API-токене Cheburcheck).</p>
           <div class="btnrow"><button id="btn-netcheck-show" class="ghost">Показать настройки</button><button id="btn-netcheck">Запустить проверку</button></div>
           <div id="netcheck-out"></div>
         </div>
@@ -5205,6 +5205,7 @@ async function loadNetcheck(){
   let h = '<dl class="kv">';
   h += kvRow("Автопроверка", d.netcheck_days ? "раз в " + d.netcheck_days + " дн." : "—");
   h += kvRow("Последний запуск", d.netcheck_last_run ? fmtDate(d.netcheck_last_run) : "ещё не запускалась");
+  h += kvRow("Сканеры ТСПУ", d.probes_enabled ? "включены (задан API-токен Cheburcheck)" : "выключены — нет API-токена Cheburcheck в настройках");
   h += "</dl>";
   h += '<h3>Домены</h3><div class="tblwrap"><table><thead><tr><th>Название</th><th>Домен</th></tr></thead><tbody>';
   (d.domains || []).forEach(function(x){ h += "<tr><td>" + esc(x.label || "") + '</td><td class="mono">' + esc(x.domain || "") + "</td></tr>"; });
@@ -5240,9 +5241,10 @@ async function loadNetcheck(){
   });
 }
 $("btn-netcheck-show").onclick = function(){ loadNetcheck(); };
-/* Проверка операторов — два слоя, как _render_q2/_render_chebur в ТГ
-   (handlers/netcheck.py): порты прямых хостов с домашних сетей (q2ip)
-   и списки блокировок (Cheburcheck). */
+/* Проверка операторов — три слоя, как _render_q2/_render_chebur/
+   _render_probe в ТГ (handlers/netcheck.py): порты прямых хостов
+   с домашних сетей (q2ip), списки блокировок (Cheburcheck)
+   и живые пробы сканеров ТСПУ (Cheburcheck /probe). */
 function ncQ2Row(r){
   const head = "<b>" + esc(r.label || "") + "</b> — " + esc(r.shown || r.target || "");
   const st = r.state || "error";
@@ -5276,6 +5278,31 @@ function ncCheburSummary(d){
   if (sm.blocked) return "❌ <b>В списках: " + sm.blocked + "</b> · ✅ чисто: " + (sm.ok || 0) + " · ❔ нет данных: " + (sm.unknown || 0) + " · ⚠️ ошибок: " + (sm.error || 0);
   return "✅ В списках никого нет · чисто: " + (sm.ok || 0) + " · ❔ нет данных: " + (sm.unknown || 0) + " · ⚠️ ошибок: " + (sm.error || 0);
 }
+function ncProbeRow(r){
+  const head = "<b>" + esc(r.label || "") + "</b> — " + esc(r.shown || r.target || "");
+  const st = r.state || "error";
+  const counts = r.verdicts || {};
+  const total = r.probes || 0;
+  const hard = (counts.tspu_block || 0) + (counts.sni_block || 0);
+  let tail;
+  if (st === "blocked") {
+    const kind = (counts.tspu_block || 0) >= (counts.sni_block || 0) ? "ТСПУ" : "по SNI";
+    tail = "❌ <b>блок " + kind + "</b>: " + hard + " из " + total + " сканеров";
+  }
+  else if (st === "partial") tail = "⚠️ <b>частичный блок</b>: признаки у " + hard + " из " + total + " сканеров";
+  else if (st === "dns") tail = "⚠️ <b>подмена DNS</b>: " + (counts.dns_spoofing || 0) + " из " + total + " сканеров";
+  else if (st === "cdn") tail = "⚠️ блок на зарубежных CDN: " + (counts.cdn_block || 0) + " из " + total + " сканеров · на контрольных хостах доступен";
+  else if (st === "ok") tail = "✅ доступен (" + total + " сканеров)";
+  else if (st === "uncertain") tail = "❔ неясно: ответы " + total + " сканеров противоречивы";
+  else tail = "⚠️ не проверено (" + esc(r.error || "ошибка") + ")";
+  return "<tr><td>" + head + "<br>" + tail + "</td></tr>";
+}
+function ncProbeSummary(d){
+  const sm = d.probe_summary || {};
+  const problems = (d.probes || []).filter(function(r){ return r.state === "blocked" || r.state === "partial"; }).map(function(r){ return r.label; });
+  if (problems.length) return "❌ <b>Блоки видят:</b> " + esc(problems.join(", ")) + " · ✅ чисто: " + (sm.ok || 0) + " · прочее: " + (sm.other || 0);
+  return "✅ Блоков ТСПУ/SNI сканеры не видят · чисто: " + (sm.ok || 0) + " · прочее: " + (sm.other || 0);
+}
 function renderNetcheckResult(d){
   let h = "<h3>🌐 Проверка операторов</h3>";
   if (d.checked_at) h += '<p class="sub"><i>Проверено ' + esc(d.checked_at) + " МСК</i></p>";
@@ -5292,6 +5319,14 @@ function renderNetcheckResult(d){
     h += '<div class="tblwrap"><table><tbody>';
     d.chebur.forEach(function(r){ h += ncCheburRow(r); });
     h += "</tbody></table></div><p>" + ncCheburSummary(d) + "</p>";
+  }
+  h += "<h3>🔎 Сканеры ТСПУ (Cheburcheck)</h3>";
+  if (!d.probes_enabled) h += "<p>ℹ️ Выключены: нет API-токена Cheburcheck в настройках.</p>";
+  else if (!d.probes) h += "<p>⚠️ Сканеры недоступны — живые пробы в этот раз не удались.</p>";
+  else {
+    h += '<div class="tblwrap"><table><tbody>';
+    d.probes.forEach(function(r){ h += ncProbeRow(r); });
+    h += "</tbody></table></div><p>" + ncProbeSummary(d) + "</p>";
   }
   return h;
 }

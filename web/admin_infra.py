@@ -1268,6 +1268,10 @@ async def netcheck_get(request):
         "selected_operators": list(net_cfg.get("operators") or []),
         "netcheck_days": net_cfg.get("netcheck_days"),
         "netcheck_last_run": net_cfg.get("netcheck_last_run"),
+        # Только флаг: сам токен (netcheck.cheburcheck_token) клиенту
+        # не возвращается и через веб-настройки не задаётся — он
+        # живёт только в серверном config.json (задаёт пользователь).
+        "probes_enabled": bool(cc_mod.api_token()),
     })
 
 
@@ -1364,13 +1368,16 @@ async def links_reset(request):
 
 
 async def netcheck_run(request):
-    """Проверка операторов — два слоя, как handle_netcheck_run в ТГ.
+    """Проверка операторов — три слоя, как handle_netcheck_run в ТГ.
 
     q2ip: TCP-порты прямых хостов с резидентных сетей РФ;
-    Cheburcheck: выбранные домены + IP прямых хостов по спискам РКН.
-    Слой упал — второй всё равно показывается; оба упали — 502.
+    Cheburcheck: выбранные домены + IP прямых хостов по спискам РКН;
+    сканеры Cheburcheck (/probe): живые вердикты ТСПУ/SNI/DNS/CDN —
+    только при заданном API-токене (config.json,
+    netcheck.cheburcheck_token), без токена слой выключен.
+    Слой упал — остальные всё равно показываются; все упали — 502.
     Globalping здесь больше не вызывается: ТГ-экран перестроен на
-    эти два слоя (2026-11-28); утренняя сводка по-прежнему на
+    эти слои (2026-11-28); утренняя сводка по-прежнему на
     Globalping (handlers/morning.py — код бота, не трогается).
     """
     actor, err = await _require_mutation(request)
@@ -1379,7 +1386,7 @@ async def netcheck_run(request):
     domains, _operators = netcheck_mod.get_netcheck_selection()
     import services.cheburcheck as cc_mod
     import services.q2ip as q2_mod
-    q2res = chebur = None
+    q2res = chebur = probes = None
     try:
         q2res = await q2_mod.check_all()
     except Exception as ex:
@@ -1388,17 +1395,28 @@ async def netcheck_run(request):
         chebur = await cc_mod.check_all(domains)
     except Exception as ex:
         logging.error("админка: netcheck cheburcheck: %s", ex)
-    if q2res is None and chebur is None:
+    token_set = bool(cc_mod.api_token())
+    if token_set:
+        try:
+            probes = await cc_mod.probe_all()
+        except Exception as ex:
+            logging.error("админка: netcheck probe: %s", ex)
+    if q2res is None and chebur is None and probes is None:
         return _json_error("netcheck_failed", 502)
     q2_sum = q2_mod.summarize(q2res) if q2res is not None else None
     cc_sum = cc_mod.summarize(chebur) if chebur is not None else None
+    probe_sum = (cc_mod.probe_summarize(probes)
+                 if probes is not None else None)
     await _audit(
         actor, "netcheck_run",
-        "q2ip ok={} blocked={}; chebur ok={} blocked={}".format(
+        "q2ip ok={} blocked={}; chebur ok={} blocked={}; "
+        "probe blocked={} ok={}".format(
             q2_sum[0] if q2_sum else "-",
             q2_sum[2] if q2_sum else "-",
             cc_sum[0] if cc_sum else "-",
-            cc_sum[1] if cc_sum else "-"))
+            cc_sum[1] if cc_sum else "-",
+            probe_sum[0] if probe_sum else "-",
+            probe_sum[2] if probe_sum else "-"))
     from zoneinfo import ZoneInfo
     checked_at = datetime.now(ZoneInfo("Europe/Moscow")).strftime("%d.%m %H:%M")
     return web.json_response({
@@ -1411,6 +1429,12 @@ async def netcheck_run(request):
         "chebur_summary": ({"ok": cc_sum[0], "blocked": cc_sum[1],
                             "unknown": cc_sum[2], "error": cc_sum[3]}
                            if cc_sum is not None else None),
+        "probes": probes,
+        "probe_summary": ({"blocked": probe_sum[0],
+                           "partial": probe_sum[1], "ok": probe_sum[2],
+                           "other": probe_sum[3]}
+                          if probe_sum is not None else None),
+        "probes_enabled": token_set,
         "checked_at": checked_at,
     })
 
