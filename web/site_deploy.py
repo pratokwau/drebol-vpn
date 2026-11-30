@@ -939,6 +939,53 @@ body.tg-fullscreen .tabs { top:96px; }
           '" data-name="' + esc(x.model || title) + '">Отключить</button></div>';
  }
 
+ // Тело карточки LTE — остаток за текущий месяц, как в боте на экране
+ // «LTE-интернет»: закрыто / шкала с остатком / предупреждение о фолбэке.
+ // Одна функция на обе подписки: у админской fallback_active всегда False.
+ function lteCardBody(l) {
+   if (l.closed) {
+     return '<p class="card-sub">LTE-серверы для этой подписки закрыты.</p>';
+   }
+   var lpct = Math.min(100, Math.round(l.used / (l.limit_gb * 1024 * 1024 * 1024) * 100));
+   return '<p class="card-sub">Использовано ' + esc(l.used_text) + " из " +
+           esc(l.limit_gb) + " ГБ · осталось <b style=\"color:var(--ink)\">" +
+           esc(l.left_gb) + " ГБ</b></p>" +
+           '<div class="bar"><div class="bar-fill' + barClass(lpct) +
+           '" style="width:0%" data-w="' + lpct + '"></div></div>' +
+           '<div class="bar-note"><span>Лимит обновляется каждый месяц</span><span>' + lpct + "%</span></div>" +
+           (l.fallback_active
+             ? '<p class="card-sub" style="margin-top:12px">⚠️ LTE на этот месяц закончился — ' +
+               "сейчас работают обычные серверы, в новом месяце LTE вернётся.</p>"
+             : "");
+ }
+
+ // Карточки LTE — остаток за текущий месяц: платная и, если есть,
+ // админская (как отдельные экраны «LTE-интернет» kind="paid"/"admin"
+ // в боте). Плашка «не удалось» — только когда не показана ни одна
+ // карточка: иначе утверждение «панель не отвечает» ложно.
+ function lteCards(p) {
+   var cards = "";
+   var shown = false;
+   if (p.lte && p.lte.available) {
+     cards += '<div data-sec="lte"><div class="card">' + title("lte", "LTE-интернет") + lteCardBody(p.lte) + "</div></div>";
+     shown = true;
+   }
+   // Админская подписка — свой LTE-остаток: виден и когда есть платная
+   // (p.lte_admin), и когда платной нет (тогда админский LTE — в p.lte).
+   if (p.lte_admin && p.lte_admin.available) {
+     cards += '<div data-sec="lte"><div class="card">' + title("lte", "LTE-интернет · админская") + lteCardBody(p.lte_admin) + "</div></div>";
+     shown = true;
+   }
+   if (!shown && (!p.lte || !p.lte.off)) {
+     // Панель не ответила — раздел не прячем молча, а честно говорим,
+     // что данные временно недоступны.
+     cards += '<div data-sec="lte"><div class="card">' + title("lte", "LTE-интернет") +
+              '<p class="card-sub">Не удалось получить данные LTE — панель временно ' +
+              "не отвечает. Нажмите «Обновить данные» чуть позже.</p></div></div>";
+   }
+   return cards;
+ }
+
  function render(p) {
    document.getElementById("login").className = "hide";
    document.getElementById("app").className = "";
@@ -968,6 +1015,9 @@ body.tg-fullscreen .tabs { top:96px; }
    if (!p.subscription) {
      if (p.admin_subscription) {
        out.push('<div data-sec="sub">' + adminSubCard(p.admin_subscription) + "</div>");
+       // LTE админской — как отдельный экран kind="admin" в боте:
+       // без платной подписки админский LTE лежит в p.lte.
+       out.push(lteCards(p));
      }
      // Получить подписку — и тому, у кого только админская: в боте
      // кнопка «🎁 Получить подписку» тоже видна при любой подписке.
@@ -1047,31 +1097,7 @@ body.tg-fullscreen .tabs { top:96px; }
             details.join("") + "</div></div>");
 
    // LTE: остаток за текущий месяц, как в боте на экране «LTE-интернет»
-   if (p.lte && p.lte.available) {
-     var lteBody;
-     if (p.lte.closed) {
-       lteBody = '<p class="card-sub">LTE-серверы для этой подписки закрыты.</p>';
-     } else {
-       var lpct = Math.min(100, Math.round(p.lte.used / (p.lte.limit_gb * 1024 * 1024 * 1024) * 100));
-       lteBody = '<p class="card-sub">Использовано ' + esc(p.lte.used_text) + " из " +
-                 esc(p.lte.limit_gb) + " ГБ · осталось <b style=\"color:var(--ink)\">" +
-                 esc(p.lte.left_gb) + " ГБ</b></p>" +
-                 '<div class="bar"><div class="bar-fill' + barClass(lpct) +
-                 '" style="width:0%" data-w="' + lpct + '"></div></div>' +
-                 '<div class="bar-note"><span>Лимит обновляется каждый месяц</span><span>' + lpct + "%</span></div>" +
-                 (p.lte.fallback_active
-                   ? '<p class="card-sub" style="margin-top:12px">⚠️ LTE на этот месяц закончился — ' +
-                     "сейчас работают обычные серверы, в новом месяце LTE вернётся.</p>"
-                   : "");
-     }
-     out.push('<div data-sec="lte"><div class="card">' + title("lte", "LTE-интернет") + lteBody + "</div></div>");
-   } else if (!p.lte || !p.lte.off) {
-     // Панель не ответила — раздел не прячем молча, а честно говорим,
-     // что данные временно недоступны.
-     out.push('<div data-sec="lte"><div class="card">' + title("lte", "LTE-интернет") +
-              '<p class="card-sub">Не удалось получить данные LTE — панель временно ' +
-              "не отвечает. Нажмите «Обновить данные» чуть позже.</p></div></div>");
-   }
+   out.push(lteCards(p));
 
    // Подключение: приложение в одно нажатие и ссылка с копированием.
    // Выключена функция «Моя подписка» — карточку не показываем вовсе,

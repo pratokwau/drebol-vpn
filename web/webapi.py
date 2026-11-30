@@ -298,6 +298,39 @@ def _device_when(value) -> str:
     return dt.strftime("%d.%m в %H:%M")
 
 
+async def _admin_lte(admin_row) -> dict | None:
+    """LTE админской подписки — как handle_my_lte kind="admin"
+    (handlers/user.py): расход за месяц по админской почте,
+    лимит из preset_lte (override — колонка lte_gb).
+    Возвращает тот же словарь, что ветка платного LTE, или None,
+    если панель не ответила. Фолбэка у админской нет — False.
+    """
+    from services.remnawave import lte_limit_off
+    if lte_limit_off():
+        return {"available": False, "off": True}
+    try:
+        from config import load_config
+        from services.remnawave import is_configured, lte_limit_gb, make_username, user_cdn_usage
+        a_limit = lte_limit_gb(admin_row[11] if len(admin_row) > 11 else None,
+                               load_config().get("preset_lte"))
+        if a_limit == 0:
+            return {"available": True, "closed": True, "limit_gb": 0}
+        if is_configured():
+            r = await user_cdn_usage(make_username(admin_row[2] or "", 0))
+            if r.get("ok") and r.get("cdn_nodes"):
+                a_used = int(r["used_bytes"] or 0)
+                return {
+                    "available": True, "closed": False,
+                    "limit_gb": int(a_limit),
+                    "used": a_used, "used_text": _fmt_bytes(a_used),
+                    "left_gb": round(max(0.0, a_limit - a_used / 1024 ** 3), 2),
+                    "fallback_active": False,
+                }
+    except Exception:
+        pass
+    return None
+
+
 async def profile(tg_id: int) -> dict:
     """Всё, что кабинет показывает человеку о нём самом."""
     from features.blacklist import entry as bl_entry, public_reason
@@ -309,7 +342,7 @@ async def profile(tg_id: int) -> dict:
     out = {
         "user": {"id": tg_id, "name": (u[1] if u else "") or "", "username": (u[2] if u else "") or ""},
         "blocked": None, "subscription": None, "devices": [], "payments": [],
-        "referral": None, "lte": None,
+        "referral": None, "lte": None, "lte_admin": None,
     }
     # Обязательная подписка на канал — как гейт в боте
     # (handlers/callbacks.py: без неё триал/покупка/продление/подарок
@@ -414,30 +447,7 @@ async def profile(tg_id: int) -> dict:
             # LTE админской подписки — как handle_my_lte kind="admin":
             # расход за месяц по админской почте, лимит из preset_lte.
             # Учёт CDN выключен тумблером в админке — раздела нет.
-            from services.remnawave import lte_limit_off
-            if lte_limit_off():
-                out["lte"] = {"available": False, "off": True}
-                return out
-            try:
-                from config import load_config
-                from services.remnawave import is_configured, lte_limit_gb, make_username, user_cdn_usage
-                a_limit = lte_limit_gb(admin_row[11] if len(admin_row) > 11 else None,
-                                       load_config().get("preset_lte"))
-                if a_limit == 0:
-                    out["lte"] = {"available": True, "closed": True, "limit_gb": 0}
-                elif is_configured():
-                    r = await user_cdn_usage(make_username(admin_row[2] or "", 0))
-                    if r.get("ok") and r.get("cdn_nodes"):
-                        a_used = int(r["used_bytes"] or 0)
-                        out["lte"] = {
-                            "available": True, "closed": False,
-                            "limit_gb": int(a_limit),
-                            "used": a_used, "used_text": _fmt_bytes(a_used),
-                            "left_gb": round(max(0.0, a_limit - a_used / 1024 ** 3), 2),
-                            "fallback_active": False,
-                        }
-            except Exception:
-                pass
+            out["lte"] = await _admin_lte(admin_row)
         return out
 
     email, sub_url, limit_hwid = row[2], row[5], row[8]
@@ -501,6 +511,11 @@ async def profile(tg_id: int) -> dict:
                     }
         except Exception:
             pass
+
+    # Админская подписка — свой LTE-остаток, как отдельный экран
+    # «LTE-интернет» kind="admin" в боте: виден и когда есть платная.
+    if admin_row:
+        out["lte_admin"] = await _admin_lte(admin_row)
 
     hw = await get_client_hwids(email)
     if hw.get("ok"):
