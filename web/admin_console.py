@@ -20,7 +20,9 @@ asyncio subprocess, без новых зависимостей.
 Токен — config `muse_access_token` (значение задаёт Mark в config.json
 на сервере; пустой/отсутствующий ключ — эндпоинт всегда 404). При
 совпадении (constant-time) заводится обычная веб-сессия аккаунта muse
-и редирект на /admin/. Токен нигде не логируется. Тот же обработчик
+и редирект на /admin/. В журнал действий токен не пишется, но
+query-строка ?t=… попадает в access-лог веб-сервера — ссылку
+не пересылать и логи не светить. Тот же обработчик
 доступен и как /api/admin/muse-login — этот путь проксируется nginx'ом
 сайта, а чистый /admin/ на сайте статический.
 """
@@ -297,7 +299,10 @@ def _set_winsize(fd: int, rows: int, cols: int) -> None:
 
 
 async def console_ws(request):
-    actor = await _actor(request)
+    try:
+        actor = await _actor(request)
+    except Exception:
+        actor = None
     if not actor:
         return web.json_response({"error": "no_session"}, status=401)
     if not _check_origin(request):
@@ -497,7 +502,8 @@ async def muse_login(request):
     """Вход аккаунта muse по секретной ссылке: ?t=<muse_access_token>.
 
     Совпадение — constant-time; успех — обычная веб-сессия и редирект
-    на /admin/. Всё остальное — 404, токен нигде не логируется. Если
+    на /admin/. Всё остальное — 404; в журнал действий токен не
+    пишется, но query-строка попадает в access-лог веб-сервера. Если
     ключ в конфиге не задан — эндпоинт всегда 404."""
     cfg = _load_cfg()
     expected = str(cfg.get("muse_access_token") or "")
