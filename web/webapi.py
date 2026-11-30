@@ -866,6 +866,81 @@ def build_app():
     async def health(_request):
         return web.json_response({"ok": True})
 
+    async def widget_stats(request):
+        # Виджет Scriptable на телефоне владельца: только чтение, только
+        # сводка сервиса без персональных данных. Доступ — по отдельному
+        # секрету widget_token из config.json (заголовок X-Widget-Token
+        # или ?token=). Пустой токен в конфиге — эндпоинта как будто нет
+        # (404); неверный токен — тоже 404, чтобы не светить сам факт
+        # существования эндпоинта.
+        import hmac as _hmac
+        from config import load_config as _lc
+        token = str(_lc().get("widget_token") or "").strip()
+        if not token:
+            raise web.HTTPNotFound()
+        given = (request.headers.get("X-Widget-Token")
+                 or request.query.get("token") or "")
+        if not _hmac.compare_digest(str(given), token):
+            raise web.HTTPNotFound()
+        from core.database import get_dashboard_stats
+        from services.panel import get_online_emails
+        stats = await get_dashboard_stats()
+        # Продажи за сегодня — по МСК: сервер живёт в Europe/Berlin,
+        # поэтому «сегодня» из payments_summary() (localtime сервера) не
+        # подходит. Считаем тем же нетто-правилом, что payments_summary
+        # (только оплаченные счета, частичные возвраты вычтены), но сутки
+        # режем по МСК: paid_at/created_at в базе — UTC, МСК = UTC+3.
+        sales_count, sales_rub = 0, 0
+        try:
+            import aiosqlite
+            from core.database import DB_PATH
+            async with aiosqlite.connect(DB_PATH) as db:
+                async with db.execute(
+                        "SELECT COUNT(*), COALESCE(SUM(amount - "
+                        "COALESCE(partial_refunded, 0)), 0) FROM payments "
+                        "WHERE status = 'paid' AND date(COALESCE(paid_at, "
+                        "created_at), '+3 hours') = date('now', '+3 hours')"
+                ) as cur:
+                    row = await cur.fetchone()
+                    if row:
+                        sales_count, sales_rub = int(row[0]), int(row[1])
+        except Exception:
+            logging.exception("виджет: продажи за сегодня недоступны")
+        # Онлайн — той же функцией, что раздел «Кто онлайн» в админке.
+        online = None
+        try:
+            on = await get_online_emails()
+            if on.get("ok"):
+                online = len(on.get("emails") or [])
+        except Exception:
+            logging.exception("виджет: онлайн недоступен")
+        # Своя подписка владельца (ADMIN_ID) — только срок, без ключей.
+        my_expire, my_days_left = None, None
+        try:
+            from config import ADMIN_ID as _admin_id
+            from paidsub.storage import get_paid_sub_by_tg_id, parse_sub_date
+            from datetime import datetime as _dt
+            if _admin_id:
+                sub = await get_paid_sub_by_tg_id(int(_admin_id))
+                if sub and sub[6]:
+                    my_expire = str(sub[6])
+                    exp = parse_sub_date(sub[6])
+                    if exp is not None:
+                        left = (exp - _dt.now()).total_seconds()
+                        my_days_left = (max(0, int(left // 86400))
+                                        if left > 0 else 0)
+        except Exception:
+            logging.exception("виджет: своя подписка недоступна")
+        return web.json_response({
+            "ok": True,
+            "online": online,
+            "sales_today_rub": sales_rub,
+            "sales_today_count": sales_count,
+            "active_subs": int(stats.get("paid_active") or 0),
+            "my_expire": my_expire,
+            "my_days_left": my_days_left,
+        })
+
     async def auth(request):
         from core.database import web_session_new
         body = await _json_body(request)
@@ -2108,6 +2183,7 @@ def build_app():
     app.router.add_get("/admin/", admin_page_handler)
     app.router.add_get("/admin/{tail:.*}", admin_page_handler)
     app.router.add_get("/api/health", health)
+    app.router.add_get("/api/widget/stats", widget_stats)
     app.router.add_post("/api/auth", auth)
     app.router.add_post("/api/auth/password", auth_password)
     app.router.add_post("/api/auth/forgot", auth_forgot)
