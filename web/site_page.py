@@ -5741,11 +5741,21 @@ if (window.Lenis && !window.matchMedia('(prefers-reduced-motion: reduce)').match
 
 
 def _months_from_period(period: str) -> int:
-    """«3 мес.» → 3, «12 мес.» → 12; не распозналось — 1."""
+    """«3 мес.» → 3, «12 мес.» → 12, «1 год» → 12; недели/дни/часы
+    и число без единицы — 0: цену «в месяц» из них честно не
+    посчитать, строку не показываем. Не распозналось — 1 (как раньше:
+    строка «в месяц» прячется)."""
     try:
-        return int(str(period).split()[0])
+        parts = str(period).split()
+        n = int(parts[0])
+        unit = parts[1].lower() if len(parts) > 1 else ""
     except (IndexError, ValueError):
         return 1
+    if unit.startswith("мес"):
+        return n
+    if unit.startswith("год") or unit.startswith("лет"):
+        return n * 12
+    return 0
 
 
 def _fmt_price(value) -> str:

@@ -451,6 +451,17 @@ async def profile(tg_id: int) -> dict:
             "url": sub_url_for_display(admin_row[5] or ""),
         }
 
+    # Платежи не зависят от подписки: запрашиваем до раннего return
+    # ниже, чтобы историю видел и тот, у кого строки paid_subs нет
+    # (например, платил только за подарок, а своей подписки не имеет).
+    rows, pays_count, pays_sum = await user_payments(tg_id, 10)
+    # строки user_payments: id, provider, amount, status, date, promo_code —
+    # провайдера и промокод тоже отдаём: из них складывается карточка платежа
+    out["payments"] = [{"id": r[0], "provider": r[1] or "", "amount": r[2],
+                        "status": r[3], "date": str(r[4] or "")[:16],
+                        "promo": r[5] or ""} for r in rows]
+    out["payments_total"] = {"count": pays_count, "sum": pays_sum}
+
     row = await get_paid_sub_by_tg_id(tg_id)
     if not row:
         if admin_row:
@@ -567,13 +578,6 @@ async def profile(tg_id: int) -> dict:
     except Exception:
         pass
 
-    rows, pays_count, pays_sum = await user_payments(tg_id, 10)
-    # строки user_payments: id, provider, amount, status, date, promo_code —
-    # провайдера и промокод тоже отдаём: из них складывается карточка платежа
-    out["payments"] = [{"id": r[0], "provider": r[1] or "", "amount": r[2],
-                        "status": r[3], "date": str(r[4] or "")[:16],
-                        "promo": r[5] or ""} for r in rows]
-    out["payments_total"] = {"count": pays_count, "sum": pays_sum}
     return out
 
 

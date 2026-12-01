@@ -795,6 +795,7 @@ body.tg-fullscreen .tabs { top:96px; }
    paid: {text: "Оплачено", kind: "ok"},
    pending: {text: "Ожидает оплаты", kind: "warn"},
    failed: {text: "Не прошла", kind: "bad"},
+   error: {text: "Ошибка", kind: "bad"},
    cancelled: {text: "Отменена", kind: "bad"},
    canceled: {text: "Отменена", kind: "bad"},
    expired: {text: "Истекла", kind: "bad"},
@@ -830,7 +831,7 @@ body.tg-fullscreen .tabs { top:96px; }
             "они появятся здесь.</p></div></div>";
    }
    var tot = p.payments_total || {};
-   var sub = "Всего платежей: " + esc(tot.count != null ? tot.count : items.length) +
+   var sub = "Оплачено: " + esc(tot.count != null ? tot.count : items.length) +
              (tot.sum ? " · на сумму " + esc(fmtMoney(tot.sum)) : "") +
              ". Показаны последние " + items.length + ".";
    PAY_SHOWN = items.length;
@@ -865,7 +866,7 @@ body.tg-fullscreen .tabs { top:96px; }
      var tot = r.data.payments_total || {};
      var sub = document.getElementById("pay-sub");
      if (sub) {
-       sub.textContent = "Всего оплат: " + (tot.count != null ? tot.count : PAY_SHOWN) +
+       sub.textContent = "Оплачено: " + (tot.count != null ? tot.count : PAY_SHOWN) +
          (tot.sum ? " · на сумму " + fmtMoney(tot.sum) : "") +
          ". Показаны последние " + PAY_SHOWN + ".";
      }

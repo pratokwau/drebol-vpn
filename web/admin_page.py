@@ -925,6 +925,7 @@ label.chk input{width:auto;margin:0}
             <h3>Ключ консоли (только Mark)</h3>
             <p class="sub">Добавь этот публичный ключ в authorized_keys на каждом сервере — без него SSH не пустит. Ключ создаётся на главном сервере при первом открытии раздела и не меняется.</p>
             <textarea id="console-pubkey" readonly rows="3"></textarea>
+            <p class="mut" id="console-pubkey-path" style="margin-top:6px"></p>
             <div class="btnrow"><button id="btn-console-pubkey-copy" class="ghost">Скопировать ключ</button></div>
           </div>
         </div>
@@ -5920,6 +5921,7 @@ async function loadConsole(){
   if (pk.status === 200 && pk.data.pubkey) {
     show("console-pubkey-box", true);
     $("console-pubkey").value = pk.data.pubkey;
+    if (pk.data.key_path) { $("console-pubkey-path").textContent = "Приватный ключ на сервере: " + pk.data.key_path; }
   }
 }
 
@@ -5946,7 +5948,7 @@ async function checkConsoleAccess(){
   let r;
   try { r = await api("/console/check"); }
   catch(e) { out.innerHTML = '<p class="err">Ошибка проверки</p>'; return; }
-  if (r.status !== 200) { out.innerHTML = '<p class="err">Ошибка: ' + esc(r.data.error || r.status) + '</p>'; return; }
+  if (r.status !== 200) { out.innerHTML = r.status === 404 ? '<p class="err">Консоль выключена в настройках</p>' : '<p class="err">Ошибка: ' + esc(r.data.error || r.status) + '</p>'; return; }
   renderConsoleCheck(r.data);
 }
 
