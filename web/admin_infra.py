@@ -1441,11 +1441,12 @@ async def netcheck_run(request):
 
 # ── Сайт ─────────────────────────────────────────────────────────────────────
 
-def _site_snapshot() -> dict:
+def _site_snapshot(actor=None) -> dict:
     from config import load_config
     cfg = load_config()
     creds = site_mod.creds()
     return {
+        "is_mark": bool(actor and require_mark(actor)),
         "domain": creds.get("domain") or "",
         "https": bool(creds.get("https")),
         "deployed_at": creds.get("deployed_at") or "",
@@ -1463,10 +1464,10 @@ def _site_snapshot() -> dict:
 
 async def site_get(request):
     try:
-        await _require_actor(request)
+        actor = await _require_actor(request)
     except Exception:
         return _json_error("no_session", 401)
-    return web.json_response({"site": _site_snapshot()})
+    return web.json_response({"site": _site_snapshot(actor)})
 
 
 async def site_deploy(request):
@@ -1498,13 +1499,14 @@ async def site_deploy(request):
         await _audit(actor, "site_deploy_failed", "")
         return _json_error("deploy_failed", 502)
     await _audit(actor, "site_deploy", "")
-    return web.json_response({"ok": True, "site": _site_snapshot()})
+    return web.json_response({"ok": True, "site": _site_snapshot(actor)})
 
 
 async def site_settings_patch(request):
     """Настройки сайта, которые раньше жили только в ТГ: домен, авто-обновление
-    и доступ к серверу сайта. Пароль сервера — только владелец (mark):
-    это пароль от целого сервера, а не настройка."""
+    и доступ к серверу сайта. Хост, пользователь и пароль сервера — только
+    владелец (mark): это доступ к целому серверу, а не настройка. В ТГ те же
+    экраны — тоже только у владельца (весь раздел «Сайт» за _is_admin)."""
     import re
     from config import atomic_update
     actor, err = await _require_mutation(request)
@@ -1538,6 +1540,14 @@ async def site_settings_patch(request):
         mark_err = _mark_only(actor)
         if mark_err is not None:
             return mark_err
+    # «auto» проверяем ДО любого сохранения (но ПОСЛЕ mark-гейта, чтобы
+    # порядок ошибок не менялся: раньше невалидный auto возвращал 400 уже
+    # после того, как доступы ушли в конфиг).
+    auto_value = None
+    if "auto" in body:
+        if not isinstance(body["auto"], bool):
+            return _json_error("bad_value", 400)
+        auto_value = body["auto"]
     changed = []
     if creds_patch:
         site_mod.save_creds(**creds_patch)
@@ -1545,16 +1555,13 @@ async def site_settings_patch(request):
         changed += [k for k in creds_patch if k != "site_pass"]
         if "site_pass" in creds_patch:
             changed.append("site_pass(скрыт)")
-    if "auto" in body:
-        if not isinstance(body["auto"], bool):
-            return _json_error("bad_value", 400)
-
+    if auto_value is not None:
         def _apply_auto(cfg):
-            cfg["site_auto"] = body["auto"]
+            cfg["site_auto"] = auto_value
         atomic_update(_apply_auto)
         changed.append("site_auto")
     await _audit(actor, "site_settings_update", "keys: " + ", ".join(changed))
-    return web.json_response({"ok": True, "site": _site_snapshot()})
+    return web.json_response({"ok": True, "site": _site_snapshot(actor)})
 
 
 async def site_cert(request):
@@ -1580,7 +1587,7 @@ async def site_cert(request):
         await _audit(actor, "site_cert_failed", "")
         return _json_error("cert_failed", 502)
     await _audit(actor, "site_cert", "")
-    return web.json_response({"ok": True, "site": _site_snapshot()})
+    return web.json_response({"ok": True, "site": _site_snapshot(actor)})
 
 
 async def site_check(request):
@@ -4186,7 +4193,7 @@ async def site_delete(request):
         await _audit(actor, "site_delete_failed", "")
         return _json_error("delete_failed", 502)
     await _audit(actor, "site_delete", "")
-    return web.json_response({"ok": True, "site": _site_snapshot()})
+    return web.json_response({"ok": True, "site": _site_snapshot(actor)})
 
 
 def _site_texts_snapshot() -> dict:

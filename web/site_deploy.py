@@ -11,6 +11,8 @@
 import asyncio
 import base64
 import os
+import re
+import shlex
 from datetime import datetime
 from html import escape
 
@@ -2669,11 +2671,30 @@ def _asset(name: str) -> bytes:
         return b""
 
 
+def _site_port(cfg: dict) -> int:
+    """Порт SSH из конфига. Битое значение (строка, объект) — не повод
+    ронять весь раздел «Сайт» 500-й: откатываемся к 22."""
+    try:
+        return int(cfg.get("site_port", 22) or 22)
+    except (TypeError, ValueError):
+        return 22
+
+
+_DOMAIN_RE = re.compile(r"[a-z0-9]([a-z0-9.-]*[a-z0-9])?\.[a-z]{2,}")
+
+
+def _valid_domain(domain) -> bool:
+    """Тот же шаблон, что веб-валидация в site_settings_patch: домен
+    без пробелов, кавычек и shell-метасимволов. Проверяем в точке
+    использования — домен из ТГ той проверки не проходит."""
+    return isinstance(domain, str) and bool(_DOMAIN_RE.fullmatch(domain))
+
+
 def creds() -> dict:
     cfg = load_config()
     return {
         "host": cfg.get("site_host", ""),
-        "port": int(cfg.get("site_port", 22) or 22),
+        "port": _site_port(cfg),
         "user": cfg.get("site_user", "root"),
         "password": cfg.get("site_pass", ""),
         "domain": cfg.get("site_domain", ""),
@@ -2766,6 +2787,8 @@ def _check_sync() -> dict:
         lines = [l for l in out.splitlines() if l.strip()]
         return {"ok": True, "host": lines[0] if lines else "?",
                 "os": lines[1] if len(lines) > 1 else "?"}
+    except Exception as e:
+        return {"ok": False, "error": f"{type(e).__name__}: {e}"}
     finally:
         cli.close()
 
@@ -3206,6 +3229,8 @@ def _deploy_sync(page: str, og_bytes: bytes, logo_bytes: bytes = b"",
                  doc_pages: dict | None = None,
                  admin: str = "") -> dict:
     c = creds()
+    if c["domain"] and not _valid_domain(c["domain"]):
+        return {"ok": False, "error": "домен неверен"}
     try:
         cli = _client()
     except Exception as e:
@@ -3395,7 +3420,7 @@ fi
 # пропал бы вместе с ним. Сертификат на месте — просто прописываем его заново
 if [ -n "{cert_domain}" ] && [ -d "/etc/letsencrypt/live/{cert_domain}" ] \
    && command -v certbot >/dev/null 2>&1; then
-  certbot --nginx -d {cert_domain} --agree-tos --register-unsafely-without-email \
+  certbot --nginx -d {shlex.quote(cert_domain)} --agree-tos --register-unsafely-without-email \
           --non-interactive --redirect --reinstall >/dev/null 2>&1 || true
   systemctl reload nginx 2>/dev/null || true
 fi
@@ -3415,6 +3440,8 @@ def _cert_sync() -> dict:
     c = creds()
     if not c["domain"]:
         return {"ok": False, "error": "домен не задан"}
+    if not _valid_domain(c["domain"]):
+        return {"ok": False, "error": "домен неверен"}
     try:
         cli = _client()
     except Exception as e:
@@ -3426,7 +3453,7 @@ if ! command -v certbot >/dev/null 2>&1; then
   apt-get update -qq
   apt-get install -y -qq certbot python3-certbot-nginx
 fi
-certbot --nginx -d {c['domain']} --agree-tos --register-unsafely-without-email \
+certbot --nginx -d {shlex.quote(c['domain'])} --agree-tos --register-unsafely-without-email \
         --non-interactive --redirect
 echo CERT_OK
 """
@@ -3434,12 +3461,14 @@ echo CERT_OK
         if code != 0 or "CERT_OK" not in out:
             return {"ok": False, "error": (err or out)[-400:]}
         return {"ok": True}
+    except Exception as e:
+        return {"ok": False, "error": f"{type(e).__name__}: {e}"}
     finally:
         cli.close()
 
 
 DIAG_SCRIPT = """
-D="__DOMAIN__"
+D=__DOMAIN__
 echo "domain=$D"
 echo "ip=$(curl -s -m 5 https://api.ipify.org 2>/dev/null || echo '?')"
 if [ -n "$D" ]; then
@@ -3464,12 +3493,14 @@ echo DIAG_OK
 def _diagnose_sync() -> dict:
     """Собирает с сервера всё, что объясняет, почему сайт не на HTTPS."""
     c = creds()
+    if c["domain"] and not _valid_domain(c["domain"]):
+        return {"ok": False, "error": "домен неверен"}
     try:
         cli = _client()
     except Exception as e:
         return {"ok": False, "error": f"не подключиться: {type(e).__name__}: {e}"}
     try:
-        code, out, err = _run(cli, DIAG_SCRIPT.replace("__DOMAIN__", c["domain"]))
+        code, out, err = _run(cli, DIAG_SCRIPT.replace("__DOMAIN__", shlex.quote(c["domain"])))
         if "DIAG_OK" not in out:
             return {"ok": False, "error": (err or out)[-300:]}
         data = {}
@@ -3478,12 +3509,17 @@ def _diagnose_sync() -> dict:
                 k, _, v = line.partition("=")
                 data[k.strip()] = v.strip()
         return {"ok": True, "data": data}
+    except Exception as e:
+        return {"ok": False, "error": f"{type(e).__name__}: {e}"}
     finally:
         cli.close()
 
 
 async def diagnose() -> dict:
-    res = await asyncio.to_thread(_diagnose_sync)
+    try:
+        res = await asyncio.to_thread(_diagnose_sync)
+    except Exception as e:
+        return {"ok": False, "error": f"{type(e).__name__}: {e}"}
     # Галочку HTTPS поправляем, только когда проверка дала ясный ответ:
     # молчание сервера бывает от случайной сети, и снимать из-за него
     # уже работающий HTTPS неправильно
@@ -3519,12 +3555,17 @@ echo REMOVE_OK
         if code != 0 or "REMOVE_OK" not in out:
             return {"ok": False, "error": (err or out)[-300:]}
         return {"ok": True}
+    except Exception as e:
+        return {"ok": False, "error": f"{type(e).__name__}: {e}"}
     finally:
         cli.close()
 
 
 async def check_connection() -> dict:
-    return await asyncio.to_thread(_check_sync)
+    try:
+        return await asyncio.to_thread(_check_sync)
+    except Exception as e:
+        return {"ok": False, "error": f"{type(e).__name__}: {e}"}
 
 
 async def site_tariffs(cfg: dict) -> list:
@@ -3659,15 +3700,18 @@ async def deploy(bot_username: str) -> dict:
     """Собирает страницу и раскатывает её на сервер."""
     from web.admin_page import admin_page
     from web.site_page import build_pay_pages, build_doc_pages
-    page, og_bytes, logo_bytes = await build_current(bot_username)
-    cabinet = cabinet_page(bot_username)
-    admin = admin_page(bot_username)
-    pay_pages = build_pay_pages()
-    pay = "".join(pay_pages[k] for k in ("success", "fail", "back"))
-    doc_pages = build_doc_pages()
-    doc = "".join(doc_pages[k] for k in ("privacy", "terms", "refund", "rules", "consent"))
-    res = await asyncio.to_thread(_deploy_sync, page, og_bytes, logo_bytes,
-                                  cabinet, pay_pages, doc_pages, admin)
+    try:
+        page, og_bytes, logo_bytes = await build_current(bot_username)
+        cabinet = cabinet_page(bot_username)
+        admin = admin_page(bot_username)
+        pay_pages = build_pay_pages()
+        pay = "".join(pay_pages[k] for k in ("success", "fail", "back"))
+        doc_pages = build_doc_pages()
+        doc = "".join(doc_pages[k] for k in ("privacy", "terms", "refund", "rules", "consent"))
+        res = await asyncio.to_thread(_deploy_sync, page, og_bytes, logo_bytes,
+                                      cabinet, pay_pages, doc_pages, admin)
+    except Exception as e:
+        return {"ok": False, "error": f"{type(e).__name__}: {e}"}
     if res.get("ok"):
         # вместе со страницей уехал и переходник — можно показывать кнопки приложений
         save_creds(site_deployed_at=datetime.now().strftime("%d.%m.%Y %H:%M"),
@@ -3697,8 +3741,11 @@ async def _build_and_maybe_deploy(bot_username: str) -> tuple:
     fresh = page_hash(page, og_bytes, logo_bytes, cabinet, pay, doc, admin)
     if fresh == load_config().get("site_page_hash"):
         return "unchanged", None
-    res = await asyncio.to_thread(_deploy_sync, page, og_bytes, logo_bytes,
-                                  cabinet, pay_pages, doc_pages, admin)
+    try:
+        res = await asyncio.to_thread(_deploy_sync, page, og_bytes, logo_bytes,
+                                      cabinet, pay_pages, doc_pages, admin)
+    except Exception as e:
+        return "failed", {"ok": False, "error": f"{type(e).__name__}: {e}"}
     if res.get("ok"):
         save_creds(site_deployed_at=datetime.now().strftime("%d.%m.%Y %H:%M"),
                    site_page_hash=fresh)
@@ -3770,14 +3817,20 @@ async def site_update_pending_job(context):
 
 
 async def issue_cert() -> dict:
-    res = await asyncio.to_thread(_cert_sync)
+    try:
+        res = await asyncio.to_thread(_cert_sync)
+    except Exception as e:
+        return {"ok": False, "error": f"{type(e).__name__}: {e}"}
     if res.get("ok"):
         save_creds(site_https=True)
     return res
 
 
 async def remove_site() -> dict:
-    res = await asyncio.to_thread(_remove_sync)
+    try:
+        res = await asyncio.to_thread(_remove_sync)
+    except Exception as e:
+        return {"ok": False, "error": f"{type(e).__name__}: {e}"}
     if res.get("ok"):
         save_creds(site_deployed_at="", site_https=False, site_add_page=False)
     return res

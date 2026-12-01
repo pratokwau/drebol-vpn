@@ -855,13 +855,14 @@ label.chk input{width:auto;margin:0}
           <div id="site-out"></div>
           <div id="site-check-out"></div>
         </div>
-        <div class="card"><h2>Настройки сайта</h2><p class="sub">Домен, автообновление и доступ к серверу сайта — то же, что в ТГ. Пароль сервера меняется только владельцем (Mark) и нигде не показывается.</p>
+        <div class="card"><h2>Настройки сайта</h2><p class="sub">Домен, автообновление и доступ к серверу сайта — то же, что в ТГ. Хост, пользователя и пароль сервера меняет только владелец (Mark), пароль нигде не показывается.</p>
           <label>Домен сайта<input id="ss-domain" placeholder="vpn.example.com"></label>
           <label><input id="ss-auto" type="checkbox"> автообновление сайта после обновления бота</label>
           <label>Хост сервера<input id="ss-host" placeholder="IP или домен сервера"></label>
           <label>SSH-порт<input id="ss-port" type="number" placeholder="22"></label>
           <label>Пользователь<input id="ss-user" placeholder="root"></label>
           <label>Пароль сервера (только Mark)<input id="ss-pass" type="password" placeholder="оставь пустым — не менять" autocomplete="new-password"></label>
+          <p class="mut" id="ss-mark-note" style="display:none">Хост, пользователя и пароль меняет только Mark — поля выше недоступны.</p>
           <div class="btnrow"><button id="btn-ss2-save" class="ghost">Сохранить настройки сайта</button><button id="btn-site-cert" class="ghost">Выпустить HTTPS-сертификат</button></div>
           <div id="ss2-out"></div>
         </div>
@@ -5338,6 +5339,7 @@ $("btn-netcheck").onclick = withSpin($("btn-netcheck"), async function(){
   if (r.status !== 200) { renderOut("netcheck-out", r.data); return; }
   $("netcheck-out").innerHTML = renderNetcheckResult(r.data || {});
 });
+let siteIsMark = false;
 async function loadSite(){
   const r = await api("/site");
   if (r.status !== 200) { renderOut("site-out", r.data); return; }
@@ -5360,14 +5362,27 @@ async function loadSite(){
   $("ss-port").value = st.port || 22;
   $("ss-user").value = st.user || "";
   $("ss-pass").value = "";
+  siteIsMark = !!st.is_mark;
+  $("ss-host").disabled = !siteIsMark;
+  $("ss-user").disabled = !siteIsMark;
+  $("ss-pass").disabled = !siteIsMark;
+  show("ss-mark-note", !siteIsMark);
 }
 $("btn-ss2-save").onclick = async function(){
-  const body = {domain: $("ss-domain").value.trim(), auto: $("ss-auto").checked,
-    host: $("ss-host").value.trim(), user: $("ss-user").value.trim()};
-  const port = parseInt($("ss-port").value, 10);
-  if (port) body.port = port;
-  const pass = $("ss-pass").value;
-  if (pass) body.password = pass;
+  const body = {domain: $("ss-domain").value.trim(), auto: $("ss-auto").checked};
+  const portRaw = $("ss-port").value.trim();
+  if (portRaw !== "") {
+    if (!/^[0-9]+$/.test(portRaw)) { $("ss2-out").innerHTML = '<p class="err">Порт — число от 1 до 65535</p>'; return; }
+    const port = parseInt(portRaw, 10);
+    if (port < 1 || port > 65535) { $("ss2-out").innerHTML = '<p class="err">Порт — число от 1 до 65535</p>'; return; }
+    body.port = port;
+  }
+  if (siteIsMark) {
+    body.host = $("ss-host").value.trim();
+    body.user = $("ss-user").value.trim();
+    const pass = $("ss-pass").value;
+    if (pass) body.password = pass;
+  }
   const r = await api("/site/settings", {method: "PATCH", headers: {"X-CSRF-Token": csrf()}, body: JSON.stringify(body)});
   if (r.status === 200) { toast("Настройки сайта сохранены", "ok"); loadSite(); }
   else renderOut("ss2-out", r.data);
@@ -5490,7 +5505,7 @@ $("btn-st-show").onclick = async function(){
 };
 $("btn-st-save").onclick = async function(){
   const r = await api("/site/texts", {method: "PATCH", headers: {"X-CSRF-Token": csrf()},
-    body: JSON.stringify({field: $("st-field").value, text: $("st-text").value})});
+    body: JSON.stringify({field: $("st-field").value.trim(), text: $("st-text").value})});
   if (r.status === 200) { toast("Текст сохранён — применится при деплое", "ok"); $("btn-st-show").click(); }
   else renderOut("st-out", r.data);
 };
