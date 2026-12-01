@@ -2014,7 +2014,41 @@ async def blacklist_entry(request):
     })
 
 
+async def _blacklist_add_summary(tg_id: int, reason: str,
+                                 until: str | None) -> str:
+    """Текст подтверждения — зеркало handle_bl_confirm в ТГ
+    (features/blacklist.py): кто, причина, срок, строка про подписку
+    и примечание про сообщение человеку. Только текст, без HTML:
+    summary показывается в нативном confirm(). Падение чтения
+    из базы не роняет подтверждение — кто/подписка тогда «неизвестно»."""
+    try:
+        from core.database import format_client, get_user_info
+        from paidsub.storage import get_paid_sub_by_tg_id
+        u = await get_user_info(tg_id)
+        sub = await get_paid_sub_by_tg_id(tg_id)
+    except Exception:
+        u = sub = None
+    who = (format_client(u[1], u[2], tg_id, html=False) if u
+           else f"{tg_id} · ботом не пользовался")
+    if sub and sub[11] in ("active", "renewal"):
+        sub_line = (f"Подписка до {str(sub[6])[:16]} остановится сразу. "
+                    "Остаток срока сохранится и вернётся при снятии.")
+    else:
+        sub_line = ("Действующей подписки нет — просто не сможет "
+                    "взять триал и оплатить.")
+    return ("⛔ Внести в чёрный список?\n\n"
+            f"👤 {who}\n"
+            f"📝 Причина: {reason}\n"
+            f"⏳ Срок: {bl_mod.term_line(until)}\n"
+            f"💳 {sub_line}\n\n"
+            f"Человек получит сообщение, что доступ закрыт: "
+            f"«{bl_mod.public_reason(reason)}».")
+
+
 async def blacklist_add(request):
+    """Внести в ЧС — как handle_bl_add_apply в ТГ, но с confirm-гейтом
+    как у соседей stop/remove: применение только после подтверждения
+    (issue_confirm/take_confirm), значения берутся из токена."""
     actor, err = await _require_mutation(request)
     if err is not None:
         return err
@@ -2035,6 +2069,23 @@ async def blacklist_add(request):
         until = bl_mod.until_utc(bl_mod.TERM_SECONDS[term])
     elif body.get("until"):
         until = str(body.get("until"))
+    token = str(body.get("confirm_token") or "")
+    if not token:
+        summary = await _blacklist_add_summary(tg_id, reason, until)
+        return confirm_needed_response(
+            issue_confirm(actor, "blacklist_add",
+                          {"tg_id": tg_id, "reason": reason, "term": term,
+                           "until": until},
+                          summary),
+            summary)
+    payload = take_confirm(actor, token, "blacklist_add")
+    if payload is None:
+        return _json_error("bad_confirm", 403)
+    tg_id = int(payload.get("tg_id") or 0)
+    reason = str(payload.get("reason") or "")
+    until = payload.get("until")
+    if not tg_id or not reason:
+        return _json_error("bad_confirm", 403)
     bot = get_bot()
     if bot is None:
         return _json_error("no_bot", 503)

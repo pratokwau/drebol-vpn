@@ -1120,6 +1120,13 @@ def build_app():
         if not row:
             _pw_fail_hit(key)
             return web.json_response({"error": "bad_code"}, status=401)
+        # Техработы — как у profile_password: смена пароля закрыта
+        # не-админам. Гейт после резолва почты (tg_id нужен, чтобы
+        # освободить админа) и до проверки кода, чтобы попытка при
+        # техработах не била по счётчику перебора.
+        err = _maintenance_error(row[0], None)
+        if err:
+            return web.json_response(err, status=503)
         reset = await password_reset_get(row[0])
         if not reset or not check_secret(code, reset[1]):
             _pw_fail_hit(key)

@@ -1969,8 +1969,7 @@ function renderBlResult(tgId, verb, res){
 }
 $("btn-bl-add").onclick = withSpin($("btn-bl-add"), async function(){
   const tg = parseInt($("bl-tg").value || "0", 10);
-  const r = await api("/blacklist/add", {method: "POST", headers: {"X-CSRF-Token": csrf()},
-    body: JSON.stringify({tg_id: tg, reason: $("bl-reason").value, term: $("bl-term").value || undefined})});
+  const r = await postConfirm("/blacklist/add", {tg_id: tg, reason: $("bl-reason").value, term: $("bl-term").value || undefined});
   if (r.status === 200) { renderBlResult(tg, "В чёрный список:", r.data.result || {}); loadBlacklist(blPage); }
   else if (r.status !== 0) renderOut("bl-out", r.data);
 });
