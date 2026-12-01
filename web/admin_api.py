@@ -38,6 +38,15 @@ SECRET_KEYS = {
     "turnstile_secret_key", "platega_merchant_id",
 }
 
+# Ключи техработ — только Mark: выделенные эндпоинты
+# maintenance_toggle/feature/text в web/admin_infra.py строго
+# mark-only, и generic PATCH /settings не должен их обходить —
+# иначе любой аккаунт Muse одним запросом закрывает бота для всех
+# пользователей или выключает оплату (features_off: payments).
+_MARK_ONLY_KEYS = {
+    "maintenance_enabled", "maintenance_text", "features_off",
+}
+
 # Фаза 1: только безопасные, читаемые на лету настройки.
 # morning_sync и netcheck — словари, остальные — скаляры.
 SETTINGS_ALLOWLIST = {
@@ -245,6 +254,14 @@ def validate_settings_patch(patch: dict):
         elif key in _INT_KEYS:
             if isinstance(value, bool) or not isinstance(value, int) or value < 0:
                 errors.append(f"{key} must be int >= 0")
+            elif key in ("winback_percent", "winback_percent2") \
+                    and not 1 <= value <= 100:
+                # Процент скидки возврата — 1..100, как ввод в ТГ
+                # (AWAITING_WINBACK_PERCENT), retention_save и
+                # _parse_reward: 150% без клампа в winback_tick даёт
+                # промокод, а apply_discount клампит цену к 0 ₽ —
+                # продление бесплатно.
+                errors.append(f"{key} must be an int 1-100")
             else:
                 clean[key] = value
         elif key in _URL_KEYS:
@@ -724,6 +741,13 @@ async def settings_patch(request):
     patch = body.get("settings") if isinstance(body, dict) else None
     if not isinstance(patch, dict):
         return web.json_response({"error": "bad_request"}, status=400)
+    # Техработы — только Mark: проверка до валидации и до применения,
+    # как mark-проверка в muse_account_create. Не-mark получает 403
+    # целиком — смешанный patch не применяется даже частично.
+    mark_keys = sorted(set(patch) & _MARK_ONLY_KEYS)
+    if mark_keys and not require_mark(actor):
+        return web.json_response(
+            {"error": "mark_only", "keys": mark_keys}, status=403)
     clean, rejected, errors = validate_settings_patch(patch)
     if rejected:
         return web.json_response(
