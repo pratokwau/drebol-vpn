@@ -23,17 +23,33 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 from config import INSTALL_DIR
 
 STATE_PATH = os.path.join(INSTALL_DIR, "team", "state.json")
+LIVE_STATE_PATH = os.path.join(INSTALL_DIR, "team", "state.live.json")
 CONTROL_PATH = os.path.join(INSTALL_DIR, "team_control.json")
 
 
-def load_team_state(path: str = STATE_PATH) -> dict | None:
-    """Состояние команды или None — файла нет или он битый."""
+def _load_state_file(path: str) -> dict | None:
+    """Один файл состояния или None — файла нет или он битый."""
     try:
         with open(path, "r", encoding="utf-8") as f:
             data = json.load(f)
     except Exception:
         return None
     return data if isinstance(data, dict) else None
+
+
+def load_team_state(path: str | None = None) -> dict | None:
+    """Состояние команды или None — файла нет или он битый.
+
+    Без явного пути: сначала team/state.live.json (свежее состояние
+    директор кладёт на сервер по SSH мимо git, чтобы не пачкать
+    чекаут), при его отсутствии или битости — team/state.json.
+    """
+    if path is not None:
+        return _load_state_file(path)
+    state = _load_state_file(LIVE_STATE_PATH)
+    if state is not None:
+        return state
+    return _load_state_file(STATE_PATH)
 
 
 def load_team_control(path: str = CONTROL_PATH) -> dict:
