@@ -1136,6 +1136,9 @@ def build_app():
         tg_id = await session_user(request)
         if not tg_id:
             return web.json_response({"error": "no_session"}, status=401)
+        err = _maintenance_error(tg_id, None)
+        if err:
+            return web.json_response(err, status=503)
         body = await _json_body(request)
         email = _valid_email(body.get("email"))
         if not email:
@@ -1154,6 +1157,9 @@ def build_app():
         tg_id = await session_user(request)
         if not tg_id:
             return web.json_response({"error": "no_session"}, status=401)
+        err = _maintenance_error(tg_id, None)
+        if err:
+            return web.json_response(err, status=503)
         body = await _json_body(request)
         current = str(body.get("current") or "")
         password = str(body.get("password") or "")

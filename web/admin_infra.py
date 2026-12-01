@@ -2505,17 +2505,39 @@ async def support_topics(request):
         await _require_actor(request)
     except Exception:
         return _json_error("no_session", 401)
-    from core.database import get_open_support_topics, get_user_info, support_stats
-    rows = await get_open_support_topics()
+    status = (request.query.get("status") or "open").strip()
+    if status not in ("open", "closed"):
+        return _json_error("bad_status", 400)
+    from core.database import DB_PATH, get_user_info, support_stats
+    import aiosqlite
+    # last_msg_at и непрочитанные — локальный запрос: те же таблицы и
+    # столбцы, что get_open_support_topics/support_stats в core
+    # (core не трогается — прецедент проходов 7/16/19).
+    async with aiosqlite.connect(DB_PATH) as db:
+        async with db.execute(
+            "SELECT t.user_id, t.topic_id, t.group_id, t.topic_name, "
+            "t.last_msg_at, (SELECT COUNT(*) FROM support_messages m "
+            "WHERE m.user_id = t.user_id AND m.from_admin = 0 "
+            "AND m.is_read = 0) FROM support_topics t "
+            "WHERE t.status = ? "
+            "ORDER BY COALESCE(t.last_msg_at, t.created_at) DESC",
+            (status,)) as cur:
+            rows = await cur.fetchall()
     topics = []
     for r in rows:
         info = await get_user_info(r[0])
         topics.append({"user_id": r[0], "topic_id": r[1], "group_id": r[2],
                        "topic_name": r[3] or "",
+                       "last_msg_at": str(r[4] or ""),
+                       "unread": int(r[5] or 0),
                        "first_name": (info[1] if info else "") or "",
                        "username": (info[2] if info else "") or ""})
+    stats = await support_stats()
     return web.json_response({
-        "stats": await support_stats(),
+        "stats": stats,
+        "status": status,
+        "counts": {"open": int(stats.get("open_topics") or 0),
+                   "closed": int(stats.get("closed_total") or 0)},
         "topics": topics,
     })
 
@@ -3418,7 +3440,24 @@ async def support_topic_get(request):
     topic = await get_support_topic(user_id)
     if not topic:
         return _json_error("no_topic", 404)
-    msgs, pages = await get_support_messages(user_id)
+    # Страница переписки: по умолчанию ПОСЛЕДНЯЯ — админу сразу видны
+    # свежие сообщения, а не 5 самых старых (до этого page не было
+    # вовсе: тема с 20 сообщениями показывала только первые 5,
+    # а pages из ответа фронт игнорировал). Явная страница — кламп
+    # с перечитыванием, как в user_activity.
+    raw_page = request.query.get("page")
+    if raw_page is None or str(raw_page).strip() == "":
+        page = 0  # последняя
+    else:
+        try:
+            page = int(raw_page)
+        except (TypeError, ValueError):
+            return _json_error("bad_page", 400)
+    msgs, pages = await get_support_messages(
+        user_id, page if page > 0 else 1)
+    if page <= 0 or page > pages:
+        page = pages
+        msgs, pages = await get_support_messages(user_id, page)
     # mark_support_read — в core/database.py функция называется
     # mark_ticket_read: помечает сообщения юзера прочитанными.
     await mark_support_read(user_id)
@@ -3428,6 +3467,7 @@ async def support_topic_get(request):
         "messages": [{"text": m[0] or "", "from_admin": bool(m[1]),
                       "created_at": str(m[2] or ""),
                       "file_id": m[3], "file_type": m[4]} for m in msgs],
+        "page": page,
         "pages": pages,
     })
 
@@ -3523,14 +3563,25 @@ async def support_topic_reply(request):
                               file_id=file_id if is_media else None,
                               file_type=file_type if is_media else None)
     await touch_support_topic(user_id)
+    reopened = False
+    if topic[2] == "closed" and not close:
+        # Ответ в закрытую тему переоткрывает её — как _ensure_topic
+        # в support_bot.py при новом сообщении юзера: статус open,
+        # иконка темы в группе — по статусу. Иначе ответ уходит, а
+        # тема остаётся закрытой с иконкой ✅ и вне списка открытых.
+        await set_support_topic_status(user_id, "open")
+        await _sync_support_topic_icon(bot, user_id)
+        reopened = True
     if close:
         await set_support_topic_status(user_id, "closed")
         await _sync_support_topic_icon(bot, user_id)
     await _audit(actor, "support_reply",
                  f"user_id={user_id} via={delivered_via}"
                  + (f" {file_type}" if is_media else "")
+                 + (" reopened" if reopened else "")
                  + (" closed" if close else ""))
-    return web.json_response({"ok": True, "delivered_via": delivered_via})
+    return web.json_response({"ok": True, "delivered_via": delivered_via,
+                              "reopened": reopened})
 
 
 async def support_topic_close(request):

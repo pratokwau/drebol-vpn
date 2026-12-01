@@ -937,14 +937,16 @@ label.chk input{width:auto;margin:0}
 
       <!-- Поддержка -->
       <section id="sec-support" class="page hidden">
-        <div class="card"><h2>Открытые обращения</h2><p class="sub">Темы в группе поддержки. Ответ уходит юзеру тем же путём, что и ответ из группы.</p>
-          <div class="btnrow"><button id="btn-support">Показать открытые темы</button></div>
+        <div class="card"><h2>Обращения</h2><p class="sub">Темы в группе поддержки. Ответ уходит юзеру тем же путём, что и ответ из группы.</p>
+          <div class="btnrow" id="topics-tabs" style="flex-wrap:wrap"></div>
+          <div class="btnrow"><button id="btn-support" class="ghost">Обновить список</button></div>
           <div id="topics-out"></div>
         </div>
         <div class="card"><h2>Ответ пользователю</h2>
           <input id="sup-user" type="number" placeholder="tg_id юзера">
-          <div class="btnrow"><button id="btn-sup-open" class="ghost">Открыть тему</button></div>
+          <div class="btnrow"><button id="btn-sup-open" class="ghost">Открыть тему</button><span id="sup-status" class="mut"></span></div>
           <div id="sup-msgs"></div>
+          <div class="btnrow" id="sup-pager"></div>
           <textarea id="sup-text" placeholder="ответ юзеру"></textarea>
           <label>Файл (необязательно, до 10 МБ): фото уйдёт картинкой, остальное — документом. Подпись — текст выше.</label>
           <input id="sup-file" type="file">
@@ -1056,7 +1058,7 @@ const ERR_RU = {action_failed: "Действие не выполнено", alrea
   bad_days: "Некорректное число дней", bad_email: "Некорректная почта", bad_html: "Некорректный HTML", bad_id: "Некорректный идентификатор",
   bad_kind: "Некорректный тип", bad_login: "Неверный логин", bad_origin: "Запрос с чужого источника отклонён", bad_page: "Неверная страница",
   bad_params: "Некорректные параметры", bad_password: "Неверный пароль", bad_period: "Некорректный период", bad_request: "Некорректный запрос",
-  bad_scope: "Некорректная область", bad_signature: "Некорректная подпись", bad_sort: "Некорректная сортировка", bad_squad: "Некорректный сквад",
+  bad_scope: "Некорректная область", bad_signature: "Некорректная подпись", bad_sort: "Некорректная сортировка", bad_squad: "Некорректный сквад", bad_status: "Некорректный статус",
   bad_tariff: "Некорректный тариф", bad_tg_id: "Некорректный Telegram ID", bad_token: "Некорректный токен", bad_value: "Некорректное значение",
   create_failed: "Не получилось создать", email_taken: "Почта уже занята", empty_text: "Пустой текст",
   forbidden_keys: "Есть поля, недоступные для изменения", fresh_backup_required: "Сначала нужен свежий бэкап", gift_failed: "Не получилось подарить",
@@ -5607,21 +5609,29 @@ $("btn-git").onclick = withSpin($("btn-git"), async function(){
 
 /* --- Поддержка и настройки --- */
 let supportLoaded = false;
+let topicsStatus = "open";
+const TOPICS_TABS = {open: "Открытые", closed: "Закрытые"};
 async function loadTopics(){
   let r;
-  try { r = await api("/support/topics"); }
+  try { r = await api("/support/topics?status=" + topicsStatus); }
   catch(e) { $("topics-out").innerHTML = '<p class="err">Ошибка загрузки</p>'; return; }
   if (r.status !== 200) { renderOut("topics-out", r.data); return; }
+  const counts = r.data.counts || {};
+  $("topics-tabs").innerHTML = Object.keys(TOPICS_TABS).map(function(k){
+    const c = counts[k];
+    return '<button class="ghost' + (k === topicsStatus ? " active" : "") + '" data-topics-tab="' + k + '">' + TOPICS_TABS[k] + (c == null ? "" : " · " + c) + "</button>";
+  }).join("");
   const topics = r.data.topics || [];
-  if (!topics.length) { $("topics-out").innerHTML = '<div class="empty"><span class="big">🛟</span>Открытых обращений нет</div>'; return; }
-  let h = '<div class="tblwrap"><table><thead><tr><th>Обращение</th><th>Топик</th></tr></thead><tbody>';
+  if (!topics.length) { $("topics-out").innerHTML = '<div class="empty"><span class="big">🛟</span>' + (topicsStatus === "closed" ? "Закрытых обращений нет" : "Открытых обращений нет") + "</div>"; return; }
+  let h = '<div class="tblwrap"><table><thead><tr><th>Обращение</th><th>Топик</th><th>Последнее</th></tr></thead><tbody>';
   topics.forEach(function(t){
-    const who = esc(t.first_name || "") + (t.username ? ' <span class="mut">@' + esc(t.username) + "</span>" : "") + ' <span class="mono small">#' + t.user_id + "</span>";
+    const who = esc(t.first_name || "") + (t.username ? ' <span class="mut">@' + esc(t.username) + "</span>" : "") + ' <span class="mono small">#' + t.user_id + "</span>"
+      + (t.unread ? ' <span class="pill warn">' + t.unread + " новых</span>" : "");
     // Название топика в поддержке обычно повторяет имя юзера — тогда
     // показываем только юзера, отдельная тема — отдельной строкой.
     const topic = t.topic_name && t.topic_name !== t.first_name
       ? '<b>' + esc(t.topic_name) + '</b><br><span class="mut">' + who + "</span>" : who;
-    h += '<tr data-user="' + t.user_id + '"><td>' + topic + '</td><td class="mono">#' + (t.topic_id || "—") + "</td></tr>";
+    h += '<tr data-user="' + t.user_id + '"><td>' + topic + '</td><td class="mono">#' + (t.topic_id || "—") + "</td><td>" + fmtDate(t.last_msg_at) + "</td></tr>";
   });
   h += '</tbody></table></div>';
   $("topics-out").innerHTML = h;
@@ -5629,17 +5639,40 @@ async function loadTopics(){
     tr.onclick = function(){ $("sup-user").value = tr.dataset.user; openTopic(); };
   });
 }
+$("topics-tabs").addEventListener("click", function(e){
+  const b = e.target.closest("button[data-topics-tab]");
+  if (!b || b.dataset.topicsTab === topicsStatus) return;
+  topicsStatus = b.dataset.topicsTab;
+  loadTopics();
+});
 document.querySelector('[data-nav="support"]').addEventListener("click", function(){
   if (!supportLoaded) { supportLoaded = true; loadTopics(); loadSupportSettings(); }
 });
 $("btn-support").onclick = loadTopics;
-async function openTopic(){
+/* Переписка темы: страницы по 5, сообщения — от старых к новым;
+   открывается последняя страница — свежие сообщения сразу. */
+let supPage = 1, supPages = 1;
+async function openTopic(page){
   const id = $("sup-user").value;
-  const r = await api("/support/topics/" + id);
-  if (r.status !== 200) { $("sup-msgs").textContent = "Ошибка: " + (r.data.error || r.status); return; }
+  if (!id) { $("sup-msgs").textContent = "Введите tg_id юзера"; return; }
+  const q = (page && page > 0) ? ("?page=" + page) : "";
+  const r = await api("/support/topics/" + id + q);
+  if (r.status !== 200) { $("sup-msgs").textContent = "Ошибка: " + (r.data.error || r.status); $("sup-pager").innerHTML = ""; $("sup-status").textContent = ""; return; }
+  supPage = r.data.page || 1; supPages = r.data.pages || 1;
+  $("sup-status").textContent = "Статус: " + ((r.data.topic && r.data.topic.status === "closed") ? "закрыта" : "открыта");
   $("sup-msgs").innerHTML = (r.data.messages || []).map(function(m){
     return "<p><b>" + (m.from_admin ? "Админ" : "Юзер") + ":</b> " + esc(m.text) + supMsgMedia(m) + ' <span class="mut">' + fmtDate(m.created_at) + "</span></p>";
   }).join("") || '<div class="empty"><span class="big">💬</span>Сообщений нет</div>';
+  renderSupPager();
+}
+function renderSupPager(){
+  if (supPages <= 1) { $("sup-pager").innerHTML = ""; return; }
+  $("sup-pager").innerHTML = '<button class="ghost" id="sup-prev"' + (supPage <= 1 ? " disabled" : "") + ">← Ранее</button>"
+    + '<span class="mut">Страница ' + supPage + " из " + supPages + "</span>"
+    + '<button class="ghost" id="sup-next"' + (supPage >= supPages ? " disabled" : "") + ">Позже →</button>";
+  const prev = $("sup-prev"), next = $("sup-next");
+  if (prev) prev.onclick = function(){ openTopic(supPage - 1); };
+  if (next) next.onclick = function(){ openTopic(supPage + 1); };
 }
 /* Медиа в истории темы: фото — картинкой через /media, файл — ссылкой
    на скачивание; подпись — текст сообщения как раньше. */
@@ -5667,13 +5700,14 @@ $("btn-sup-reply").onclick = withSpin($("btn-sup-reply"), async function(){
   if (supFile) { body.file_id = supFile.file_id; body.file_type = supFile.file_type; body.file_name = supFile.file_name; }
   const r = await api("/support/topics/" + id + "/reply", {method: "POST", headers: {"X-CSRF-Token": csrf()},
     body: JSON.stringify(body)});
-  $("sup-msg").textContent = r.status === 200 ? ("Отправлено (" + (r.data.delivered_via || "?") + ")") : ("Ошибка: " + (r.data.error || r.status));
-  if (r.status === 200) { $("sup-text").value = ""; supFile = null; $("sup-file").value = ""; $("sup-file-msg").textContent = ""; toast("Ответ отправлен", "ok"); }
+  $("sup-msg").textContent = r.status === 200 ? ("Отправлено (" + (r.data.delivered_via || "?") + ")" + (r.data.reopened ? " · обращение переоткрыто" : "")) : ("Ошибка: " + (r.data.error || r.status));
+  if (r.status === 200) { $("sup-text").value = ""; supFile = null; $("sup-file").value = ""; $("sup-file-msg").textContent = ""; toast("Ответ отправлен", "ok"); openTopic(); loadTopics(); }
 });
 $("btn-sup-close").onclick = withSpin($("btn-sup-close"), async function(){
   const id = $("sup-user").value;
   const r = await api("/support/topics/" + id + "/close", {method: "POST", headers: {"X-CSRF-Token": csrf()}, body: JSON.stringify({})});
   $("sup-msg").textContent = r.status === 200 ? "Обращение закрыто" : ("Ошибка: " + (r.data.error || r.status));
+  if (r.status === 200) { loadTopics(); openTopic(); }
 });
 async function loadSupportSettings(){
   const r = await api("/support/settings");
