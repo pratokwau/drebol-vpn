@@ -873,6 +873,7 @@ def build_app():
         # или ?token=). Пустой токен в конфиге — эндпоинта как будто нет
         # (404); неверный токен — тоже 404, чтобы не светить сам факт
         # существования эндпоинта.
+        # Токен в query-строке попадает в access-лог веб-сервера, поэтому заголовок предпочтительнее.
         import hmac as _hmac
         from config import load_config as _lc
         token = str(_lc().get("widget_token") or "").strip()
@@ -884,7 +885,11 @@ def build_app():
             raise web.HTTPNotFound()
         from core.database import get_dashboard_stats
         from services.panel import get_online_emails
-        stats = await get_dashboard_stats()
+        try:
+            stats = await get_dashboard_stats()
+        except Exception:
+            logging.exception("виджет: статистика недоступна")
+            stats = {}
         # Продажи за сегодня — по МСК: сервер живёт в Europe/Berlin,
         # поэтому «сегодня» из payments_summary() (localtime сервера) не
         # подходит. Считаем тем же нетто-правилом, что payments_summary
