@@ -22,14 +22,15 @@ ADMIN_PAGE = """<!DOCTYPE html>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <style>
 /* Дизайн — как кабинет и сайт: тёмный стеклянный премиум, фон #050505,
-   серебристые градиенты и свечения, Manrope. Имена переменных сохранены —
-   на них завязаны инлайн-стили разметки и JS. */
+   серебристые градиенты и свечения, Manrope. Имена переменных — по единой
+   таблице дизайн-гайда, общей с кабинетом (ink/muted/soft/line/accent). */
 :root{
   color-scheme:dark;
-  --bg:#050505; --card:#0C0C0F; --card2:#121216; --line:rgba(255,255,255,.10); --line2:rgba(255,255,255,.22);
-  --txt:#FFFFFF; --mut:#ACACB2; --mut2:#8A8A92; --acc:#FFFFFF; --acc-dim:rgba(255,255,255,.09);
-  --gold:#C9CDD3; --dark:#0A0A0A; --dark-2:#121216; --dark-line:rgba(255,255,255,.10); --dark-mut:#8A8A92;
-  --ok:#4ADE80; --warn:#FBBF24; --bad:#F87171; --violet:#C9CDD3;
+  --bg:#050505; --bg-2:#0A0A0A; --card:#0C0C0F; --card2:#121216;
+  --line:rgba(255,255,255,.10); --line-strong:rgba(255,255,255,.22);
+  --ink:#FFFFFF; --muted:#ACACB2; --soft:#9C9CA4; --silver:#C9CDD3;
+  --accent:#FFFFFF; --accent-soft:rgba(255,255,255,.09);
+  --ok:#4ADE80; --warn:#FBBF24; --bad:#F87171;
   --grad:linear-gradient(120deg,#FFFFFF 0%,#C9CDD3 45%,#8f959e 70%,#E8EAED 100%);
   --radius:22px; --ease:cubic-bezier(.22,.61,.36,1);
 }
@@ -40,7 +41,7 @@ body{background:
   radial-gradient(760px 560px at -180px 108%, rgba(190,200,215,.05), rgba(255,255,255,0) 62%),
   var(--bg);
   background-attachment:fixed;
-  color:var(--txt);font:15px/1.6 "Manrope","Inter",-apple-system,"Segoe UI",sans-serif;min-height:100vh;
+  color:var(--ink);font:15px/1.6 "Manrope","Inter",-apple-system,"Segoe UI",sans-serif;min-height:100vh;
   -webkit-font-smoothing:antialiased}
 body::before{content:"";position:fixed;inset:0;z-index:0;pointer-events:none;opacity:.5;
   background:
@@ -50,13 +51,13 @@ body::before{content:"";position:fixed;inset:0;z-index:0;pointer-events:none;opa
   -webkit-mask-image:radial-gradient(ellipse 90% 55% at 50% 0%, #000 25%, transparent 72%);
           mask-image:radial-gradient(ellipse 90% 55% at 50% 0%, #000 25%, transparent 72%)}
 ::selection{background:rgba(255,255,255,.85);color:#050505}
-a{color:var(--acc);text-decoration:none}
+a{color:var(--accent);text-decoration:none}
 a:hover{text-decoration:underline}
 h1{font-family:"Manrope",sans-serif;font-size:22px;font-weight:800;letter-spacing:-.02em}
 h2{font-family:"Manrope",sans-serif;font-size:16px;font-weight:800;margin:0 0 4px}
 h3{font-size:14px;font-weight:700;margin:18px 0 8px}
-.mut{color:var(--mut);font-size:13.5px;line-height:1.55}
-.small{font-size:12.5px;color:var(--mut2)}
+.mut{color:var(--muted);font-size:13.5px;line-height:1.55}
+.small{font-size:12.5px;color:var(--soft)}
 .mono{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:13px}
 .num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .hidden{display:none !important}
@@ -79,10 +80,10 @@ h3{font-size:14px;font-weight:700;margin:18px 0 8px}
 .layout{display:flex;min-height:100vh;position:relative;z-index:1}
 .sidebar{width:264px;flex:0 0 264px;background:rgba(10,10,11,.88);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border-right:1px solid var(--line);padding:20px 14px;position:sticky;top:0;height:100vh;overflow-y:auto}
 .brand{font-family:"Manrope",sans-serif;font-size:17px;font-weight:800;color:#FFFFFF;padding:2px 10px 16px;border-bottom:1px solid var(--line);margin-bottom:14px}
-.brand span{color:var(--gold)}
-.brand small{display:block;font-family:"Manrope",sans-serif;font-size:12px;color:var(--dark-mut);margin-top:4px}
-.nav-group{font-size:11px;font-weight:700;letter-spacing:.09em;text-transform:uppercase;color:var(--dark-mut);padding:16px 10px 6px}
-.nav-item{display:flex;align-items:center;gap:10px;width:100%;text-align:left;background:none;border:0;border-radius:12px;color:var(--dark-mut);font:600 14.5px "Manrope",sans-serif;padding:9px 10px;cursor:pointer;margin:1px 0;transition:background .25s var(--ease),color .25s var(--ease);box-shadow:none}
+.brand span{color:var(--silver)}
+.brand small{display:block;font-family:"Manrope",sans-serif;font-size:12px;color:var(--soft);margin-top:4px}
+.nav-group{font-size:11px;font-weight:700;letter-spacing:.09em;text-transform:uppercase;color:var(--soft);padding:16px 10px 6px}
+.nav-item{display:flex;align-items:center;gap:10px;width:100%;text-align:left;background:none;border:0;border-radius:12px;color:var(--soft);font:600 14.5px "Manrope",sans-serif;padding:9px 10px;cursor:pointer;margin:1px 0;transition:background .25s var(--ease),color .25s var(--ease);box-shadow:none}
 .nav-item .ic{width:22px;text-align:center;font-size:15px}
 .nav-item:hover{background:rgba(255,255,255,.07);color:#FFFFFF;transform:none;box-shadow:none}
 .nav-item.active{background:var(--grad);background-size:160% 100%;color:#050505;box-shadow:0 6px 18px rgba(255,255,255,.14)}
@@ -90,26 +91,26 @@ h3{font-size:14px;font-weight:700;margin:18px 0 8px}
 .main{flex:1;min-width:0;padding:0 28px 64px}
 .topbar{position:sticky;top:0;z-index:20;background:rgba(5,5,5,.82);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);display:flex;align-items:center;gap:16px;padding:16px 0;border-bottom:1px solid var(--line);margin-bottom:22px}
 .topbar h1{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.who{color:var(--mut);font-size:13.5px;white-space:nowrap}
+.who{color:var(--muted);font-size:13.5px;white-space:nowrap}
 .wrap{max-width:1020px}
 
 /* --- Карточки, таблицы, формы --- */
 .card{position:relative;background:linear-gradient(180deg, rgba(255,255,255,.055), rgba(255,255,255,.028));border:1px solid var(--line);border-radius:var(--radius);padding:20px 22px;margin-top:16px;box-shadow:0 12px 34px rgba(0,0,0,.5), inset 0 1px 0 rgba(255,255,255,.05);transition:transform .35s var(--ease),box-shadow .35s var(--ease),border-color .3s ease}
 .card::before{content:"";position:absolute;top:0;left:26px;right:26px;height:1px;background:linear-gradient(90deg, transparent, rgba(220,225,232,.5), transparent);pointer-events:none}
 @media (hover:hover){.card:not(:has(form)):hover{transform:translateY(-2px);border-color:rgba(255,255,255,.18);box-shadow:0 18px 42px rgba(0,0,0,.55), inset 0 1px 0 rgba(255,255,255,.06)}}
-.card > p.sub{color:var(--mut);font-size:13.5px;margin-bottom:12px}
+.card > p.sub{color:var(--muted);font-size:13.5px;margin-bottom:12px}
 .card h2 + p.sub{margin-top:2px}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px}
 .stat{background:linear-gradient(180deg, rgba(255,255,255,.055), rgba(255,255,255,.028));border:1px solid var(--line);border-radius:var(--radius);padding:16px 18px;box-shadow:0 12px 34px rgba(0,0,0,.5), inset 0 1px 0 rgba(255,255,255,.05);transition:transform .35s var(--ease),box-shadow .35s var(--ease)}
 .stat:hover{transform:translateY(-3px);box-shadow:0 18px 42px rgba(0,0,0,.55)}
 .stat b{display:block;font-size:24px;font-family:"Manrope",sans-serif;font-weight:800}
-.stat span{color:var(--mut);font-size:13px}
-.stat small{display:block;color:var(--mut2);font-size:12px;margin-top:2px}
+.stat span{color:var(--muted);font-size:13px}
+.stat small{display:block;color:var(--soft);font-size:12px;margin-top:2px}
 .chartgrid{display:grid;grid-template-columns:1fr 1fr;gap:18px}
-.chart text{font:11px "Manrope",sans-serif;fill:var(--mut)}
+.chart text{font:11px "Manrope",sans-serif;fill:var(--muted)}
 .chart{overflow:visible}
 .hbar{display:flex;align-items:center;gap:10px;margin:9px 0;font-size:13.5px}
-.hbar-lab{width:110px;flex:0 0 110px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hbar-lab{width:110px;flex:0 0 110px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .hbar-track{flex:1;background:rgba(255,255,255,.06);border:1px solid var(--line);border-radius:999px;height:12px;overflow:hidden}
 .hbar-fill{height:100%;background:var(--grad);border-radius:999px}
 .hbar b{min-width:36px;text-align:right;font-variant-numeric:tabular-nums}
@@ -119,17 +120,17 @@ h3{font-size:14px;font-weight:700;margin:18px 0 8px}
 .dot{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:8px;vertical-align:-1px}
 tr[data-sub]{cursor:pointer}
 tr[data-sub]:hover td{background:rgba(255,255,255,.045)}
-input,select,textarea{width:100%;background:rgba(255,255,255,.05);border:1px solid var(--line);border-radius:12px;color:var(--txt);padding:10px 12px;font:inherit;margin:6px 0;transition:border-color .2s,box-shadow .2s}
+input,select,textarea{width:100%;background:rgba(255,255,255,.05);border:1px solid var(--line);border-radius:12px;color:var(--ink);padding:10px 12px;font:inherit;margin:6px 0;transition:border-color .2s,box-shadow .2s}
 input:focus,select:focus,textarea:focus{outline:none;border-color:#FFFFFF;box-shadow:0 0 0 3px rgba(255,255,255,.12)}
-input::placeholder,textarea::placeholder{color:var(--mut2)}
+input::placeholder,textarea::placeholder{color:var(--soft)}
 textarea{min-height:84px;resize:vertical}
-label{font-size:13px;color:var(--mut);display:block;margin-top:8px}
+label{font-size:13px;color:var(--muted);display:block;margin-top:8px}
 label input[type=checkbox]{width:auto;margin-right:6px;accent-color:#E8EAED}
 button{background:var(--grad);background-size:160% 100%;color:#050505;border:0;border-radius:999px;padding:10px 18px;font:700 14px "Manrope",sans-serif;cursor:pointer;margin:6px 6px 0 0;box-shadow:0 8px 20px rgba(255,255,255,.13);transition:transform .3s var(--ease),box-shadow .3s var(--ease),background .2s,border-color .2s}
 button:hover{transform:translateY(-2px);background-position:90% 0;box-shadow:0 12px 26px rgba(255,255,255,.18)}
 button:active{transform:scale(.98)}
-button.ghost{background:rgba(255,255,255,.03);color:var(--txt);border:1px solid var(--line2);box-shadow:none}
-a.btnlike{display:inline-block;padding:10px 18px;border-radius:999px;background:rgba(255,255,255,.03);color:var(--txt);border:1px solid var(--line2);text-decoration:none;font-size:14px;font-weight:700;transition:transform .3s var(--ease),background .2s,border-color .2s}
+button.ghost{background:rgba(255,255,255,.03);color:var(--ink);border:1px solid var(--line-strong);box-shadow:none}
+a.btnlike{display:inline-block;padding:10px 18px;border-radius:999px;background:rgba(255,255,255,.03);color:var(--ink);border:1px solid var(--line-strong);text-decoration:none;font-size:14px;font-weight:700;transition:transform .3s var(--ease),background .2s,border-color .2s}
 a.btnlike:hover{border-color:rgba(255,255,255,.55);background:rgba(255,255,255,.06)}
 a.btnlike:active{transform:scale(.98)}
 button.ghost:hover{border-color:rgba(255,255,255,.55);background:rgba(255,255,255,.06)}
@@ -142,7 +143,7 @@ button:disabled{opacity:.55;cursor:default;transform:none}
 .err{color:var(--bad);margin-top:8px;min-height:18px}
 .ok{color:var(--ok)}
 table{width:100%;border-collapse:collapse;font-size:14px}
-th{color:var(--mut);font-size:12px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;text-align:left;padding:8px 10px;border-bottom:1px solid var(--line2);white-space:nowrap}
+th{color:var(--muted);font-size:12px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;text-align:left;padding:8px 10px;border-bottom:1px solid var(--line-strong);white-space:nowrap}
 td{padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:top}
 tr:last-child td{border-bottom:0}
 tbody tr{transition:background .2s}
@@ -154,11 +155,11 @@ td.trunc{max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowr
 .pill.bad{background:rgba(248,113,113,.12);color:var(--bad)}
 .pill.warn{background:rgba(251,191,36,.14);color:var(--warn)}
 .pill.info{background:rgba(255,255,255,.09);color:#E8EAED}
-.pill.grey{background:rgba(255,255,255,.06);color:var(--mut)}
+.pill.grey{background:rgba(255,255,255,.06);color:var(--muted)}
 .kv{display:grid;grid-template-columns:180px 1fr;gap:6px 14px;font-size:14px}
-.kv dt{color:var(--mut)}
+.kv dt{color:var(--muted)}
 .kv dd{word-break:break-word}
-.empty{text-align:center;color:var(--mut);padding:26px 10px}
+.empty{text-align:center;color:var(--muted);padding:26px 10px}
 .empty .big{font-size:26px;display:block;margin-bottom:6px}
 pre{white-space:pre-wrap;word-break:break-word;font:13px/1.55 ui-monospace,Menlo,Consolas,monospace;background:rgba(255,255,255,.04);border:1px solid var(--line);border-radius:10px;padding:12px;margin-top:10px}
 code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px;background:rgba(255,255,255,.05);border:1px solid var(--line);border-radius:6px;padding:1px 5px}
@@ -166,7 +167,7 @@ details{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin
 details summary{cursor:pointer;font-weight:700;font-size:14px}
 details p,details ul{margin-top:8px}
 #toast{position:fixed;right:20px;bottom:20px;z-index:50;display:flex;flex-direction:column;gap:8px;max-width:360px}
-.toast{background:rgba(16,16,19,.92);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);color:var(--txt);border:1px solid var(--line2);border-left:4px solid var(--gold);border-radius:12px;padding:12px 16px;font-size:14px;box-shadow:0 18px 44px rgba(0,0,0,.6);animation:toastIn .3s var(--ease) backwards;transition:opacity .25s ease,transform .25s ease}
+.toast{background:rgba(16,16,19,.92);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);color:var(--ink);border:1px solid var(--line-strong);border-left:4px solid var(--silver);border-radius:12px;padding:12px 16px;font-size:14px;box-shadow:0 18px 44px rgba(0,0,0,.6);animation:toastIn .3s var(--ease) backwards;transition:opacity .25s ease,transform .25s ease}
 .toast.warn{border-left-color:var(--warn)}
 .toast.out{opacity:0;transform:translateY(6px)}
 .toast.err{border-left-color:var(--bad)}
@@ -183,12 +184,12 @@ details p,details ul{margin-top:8px}
 .drawer.open{transform:none}
 .drawer-head{background:linear-gradient(180deg,#101013,#0A0A0B);color:#FFFFFF;padding:18px 22px;display:flex;align-items:flex-start;gap:12px;border-bottom:1px solid var(--line)}
 .drawer-head h2{color:#FFFFFF;font-size:17px}
-.drawer-head .sub{color:var(--dark-mut);font-size:13px}
-.drawer-close{margin-left:auto;background:transparent;border:1px solid var(--dark-line);color:#FFFFFF;border-radius:999px;width:34px;height:34px;padding:0;box-shadow:none;flex:0 0 auto;font-size:16px;line-height:1}
-.drawer-close:hover{border-color:var(--gold);transform:none;background:rgba(255,255,255,.06)}
+.drawer-head .sub{color:var(--soft);font-size:13px}
+.drawer-close{margin-left:auto;background:transparent;border:1px solid var(--line);color:#FFFFFF;border-radius:999px;width:34px;height:34px;padding:0;box-shadow:none;flex:0 0 auto;font-size:16px;line-height:1}
+.drawer-close:hover{border-color:var(--silver);transform:none;background:rgba(255,255,255,.06)}
 .drawer-body{padding:18px 22px 28px;overflow-y:auto}
 .drawer-foot{padding:14px 22px;border-top:1px solid var(--line);display:flex;gap:8px;flex-wrap:wrap;background:rgba(255,255,255,.03)}
-label.chk{display:flex;gap:8px;align-items:center;color:var(--txt);font-size:14px;margin-top:6px}
+label.chk{display:flex;gap:8px;align-items:center;color:var(--ink);font-size:14px;margin-top:6px}
 label.chk input{width:auto;margin:0}
 .chkgrid{margin:10px 0}
 .chkgrid>b{display:block;margin-bottom:4px}
@@ -232,7 +233,7 @@ label.chk input{width:auto;margin:0}
 
 <div id="login-view" class="loginwrap hidden">
   <div class="card">
-    <h1>Drebol VPN · <span style="color:var(--acc)">Админка</span></h1>
+    <h1>Drebol VPN · <span style="color:var(--accent)">Админка</span></h1>
     <p class="mut" style="margin-top:6px">Веб-версия админки бота. Вход — через Telegram (Mark) или по почте с паролем (Muse).</p>
     <div id="tg-widget" style="margin-top:14px"></div>
     <p class="mut" style="margin-top:14px">или по почте с паролем:</p>

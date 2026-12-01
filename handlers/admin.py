@@ -715,7 +715,7 @@ async def handle_support_group_settings(query):
                if group_id else []),
             [InlineKeyboardButton("🤖 Сменить токен" if token_set else "🤖 Ввести токен бота",
                                   callback_data="set_support_token")],
-            [InlineKeyboardButton("📝 Лог-канал" if log_channel_id else "📝 Указать лог-канал",
+            [InlineKeyboardButton("📋 Лог-канал" if log_channel_id else "📋 Указать лог-канал",
                                   callback_data="set_log_channel")]
             + ([InlineKeyboardButton("🗑 Отключить лог-канал", callback_data="clear_log_channel")]
                if log_channel_id else []),

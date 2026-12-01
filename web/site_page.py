@@ -6164,15 +6164,15 @@ BOT_URL = "https://t.me/drebolvpn_bot"
 _PAY_PAGE_CSS = """
 :root {
   color-scheme: dark;
-  --bg: #020202;
-  --ink: #f4f3ec;
-  --muted: rgba(244,243,236,.66);
-  --soft: rgba(244,243,236,.42);
-  --blue: #2ea8ff;
-  --blue-glow: rgba(46,168,255,.45);
-  --bad: #f87171;
-  --font-display: "Unbounded","Inter",sans-serif;
-  --font-body: "Inter",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+  --bg: #050505;
+  --ink: #FFFFFF;
+  --muted: #ACACB2;
+  --soft: #9C9CA4;
+  --accent: #FFFFFF;
+  --glow: rgba(255,255,255,.45);
+  --bad: #F87171;
+  --font-display: "Manrope","Inter",sans-serif;
+  --font-body: "Manrope","Inter",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
 }
 * { box-sizing: border-box; }
 body {
@@ -6195,9 +6195,9 @@ body {
   border-radius: 50%;
   display: flex; align-items: center; justify-content: center;
   font-size: 40px; font-weight: 700;
-  border: 1.5px solid var(--blue);
-  color: var(--blue);
-  box-shadow: 0 0 44px var(--blue-glow), inset 0 0 22px rgba(46,168,255,.14);
+  border: 1.5px solid var(--accent);
+  color: var(--accent);
+  box-shadow: 0 0 44px var(--glow), inset 0 0 22px rgba(255,255,255,.14);
   animation: pulse 2.4s ease-in-out infinite;
 }
 .icon.bad {
@@ -6206,8 +6206,8 @@ body {
   box-shadow: 0 0 44px rgba(248,113,113,.35), inset 0 0 22px rgba(248,113,113,.12);
 }
 @keyframes pulse {
-  0%, 100% { box-shadow: 0 0 44px var(--blue-glow), inset 0 0 22px rgba(46,168,255,.14); }
-  50% { box-shadow: 0 0 64px rgba(46,168,255,.65), inset 0 0 26px rgba(46,168,255,.22); }
+  0%, 100% { box-shadow: 0 0 44px var(--glow), inset 0 0 22px rgba(255,255,255,.14); }
+  50% { box-shadow: 0 0 64px rgba(255,255,255,.65), inset 0 0 26px rgba(255,255,255,.22); }
 }
 .icon.bad { animation-name: pulseBad; }
 @keyframes pulseBad {
@@ -6222,7 +6222,7 @@ h1 {
 p { color: var(--muted); font-size: 17px; line-height: 1.6; margin: 0 0 30px; }
 .btn {
   display: inline-block;
-  background: #fff; color: #020202;
+  background: #fff; color: #050505;
   font-family: var(--font-display);
   font-size: 15px; font-weight: 600;
   padding: 15px 30px; border-radius: 100px;
@@ -6230,7 +6230,7 @@ p { color: var(--muted); font-size: 17px; line-height: 1.6; margin: 0 0 30px; }
 }
 .btn:hover { box-shadow: 0 0 32px rgba(255,255,255,.35); }
 .cd { margin-top: 22px; color: var(--soft); font-size: 14px; }
-.cd b { color: var(--blue); }
+.cd b { color: var(--ink); }
 .cab { display: block; margin-top: 14px; color: var(--soft); font-size: 14px; }
 """
 
@@ -6268,12 +6268,12 @@ def _pay_page(kind: str) -> str:
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
-<meta name="theme-color" content="#020202">
+<meta name="theme-color" content="#050505">
 <title>{p["title"]}</title>
 <link rel="icon" href="{FAVICON_URL}">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Unbounded:wght@500;600;700;800&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <style>{_PAY_PAGE_CSS}</style>
 </head>
 <body>
@@ -6309,13 +6309,13 @@ def build_pay_pages() -> dict:
 _DOC_PAGE_CSS = """
 :root {
   color-scheme: dark;
-  --bg: #020202;
-  --ink: #f4f3ec;
-  --muted: rgba(244,243,236,.66);
-  --soft: rgba(244,243,236,.42);
-  --blue: #2ea8ff;
-  --font-display: "Unbounded","Inter",sans-serif;
-  --font-body: "Inter",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+  --bg: #050505;
+  --ink: #FFFFFF;
+  --muted: #ACACB2;
+  --soft: #9C9CA4;
+  --accent: #FFFFFF;
+  --font-display: "Manrope","Inter",sans-serif;
+  --font-body: "Manrope","Inter",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
 }
 * { box-sizing: border-box; }
 body {
@@ -6348,13 +6348,13 @@ p { color: var(--muted); font-size: 16px; line-height: 1.65; margin: 0 0 12px; }
 ul, ol { color: var(--muted); font-size: 16px; line-height: 1.65; margin: 0 0 12px; padding-left: 22px; }
 li { margin-bottom: 6px; }
 table { width: 100%; border-collapse: collapse; margin: 0 0 12px; font-size: 15px; line-height: 1.5; }
-th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid rgba(244,243,236,.12); color: var(--muted); vertical-align: top; }
+th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid rgba(255,255,255,.10); color: var(--muted); vertical-align: top; }
 th { color: #fff; font-weight: 600; }
-a { color: var(--blue); text-decoration: none; }
+a { color: var(--accent); text-decoration: none; }
 a:hover { text-decoration: underline; }
 .nav {
   margin-top: 44px; padding-top: 22px;
-  border-top: 1px solid rgba(244,243,236,.12);
+  border-top: 1px solid rgba(255,255,255,.10);
   display: flex; flex-wrap: wrap; gap: 18px;
 }
 .nav a { color: var(--soft); font-size: 14px; }
@@ -6715,12 +6715,12 @@ def _doc_page(kind: str) -> str:
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
-<meta name="theme-color" content="#020202">
+<meta name="theme-color" content="#050505">
 <title>{p["title"]}</title>
 <link rel="icon" href="{FAVICON_URL}">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Unbounded:wght@500;600;700;800&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <style>{_DOC_PAGE_CSS}</style>
 </head>
 <body>

@@ -315,7 +315,7 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
     elif data == "my_lte_admin":
         await handle_my_lte(query, "admin")
     elif data == "news_no_channel":
-        await query.answer("Канал пока не настроен.", show_alert=True)
+        await query.answer("Канал пока не настроен. Попробуйте позже", show_alert=True)
     elif data == "how_to":
         await handle_how_to(query)
     elif data == "about":

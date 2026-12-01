@@ -195,7 +195,7 @@ async def handle_my_lte(query, kind: str = "paid"):
             r = await user_cdn_usage(make_username(email or "", 0))
             if not r.get("ok"):
                 body = ("⚠️ <i>Не удалось получить статистику LTE. "
-                        "Попробуй обновить через минуту.</i>")
+                        "Попробуйте обновить через минуту.</i>")
             elif not r.get("cdn_nodes"):
                 body = ("<i>В панели пока нет LTE-узлов — узлов, чьё название "
                         "кончается на [CDN]. Как только появятся, расход "
@@ -204,7 +204,7 @@ async def handle_my_lte(query, kind: str = "paid"):
                 from services.remnawave import lte_limit_off
                 body = _format_lte(r, None if lte_limit_off() else limit)
     except Exception:
-        body = "⚠️ <i>Не удалось получить статистику LTE. Попробуй обновить через минуту.</i>"
+        body = "⚠️ <i>Не удалось получить статистику LTE. Попробуйте обновить через минуту.</i>"
 
     await query.edit_message_text(
         "📡 <b>LTE-интернет</b>\n\n"
@@ -380,7 +380,7 @@ async def handle_app_add(query, app_key: str):
     app = APPS.get(app_key) or APPS["happ"]
     row = await get_paid_sub_by_tg_id(query.from_user.id)
     if not row:
-        await query.answer("Подписка не найдена", show_alert=True)
+        await query.answer("Подписка не найдена. Откройте главное меню — там ваш актуальный статус и оформление", show_alert=True)
         return
     link = site.deeplink(app_key, primary_sub_url(row[5]))
     await query.edit_message_text(
@@ -590,14 +590,14 @@ async def handle_tariff_pick(query, context, tariff_id: int = 0, devices=None):
     user = query.from_user
     row = await get_paid_sub_by_tg_id(user.id)
     if not row:
-        await query.answer("Подписка не найдена", show_alert=True)
+        await query.answer("Подписка не найдена. Откройте главное меню — там ваш актуальный статус и оформление", show_alert=True)
         return
     settings = sub_settings(row)
 
     if tariff_id:
         t = await get_tariff(tariff_id)
         if not t or not t[4]:
-            await query.answer("Тариф больше недоступен", show_alert=True)
+            await query.answer("Этот тариф больше недоступен. Выберите другой из списка", show_alert=True)
             await handle_renew_sub(query)
             return
         pay_seconds, price = t[2], int(t[3])
@@ -747,7 +747,7 @@ async def handle_gift_tariff(query, context, tariff_id: int):
     from core.states import AWAITING_GIFT_USER
     t = await get_tariff(tariff_id)
     if not t or not t[4]:
-        await query.answer("Тариф больше недоступен", show_alert=True)
+        await query.answer("Этот тариф больше недоступен. Выберите другой из списка", show_alert=True)
         await handle_gift_pick(query)
         return
     context.user_data["gift_tariff"] = tariff_id
@@ -795,7 +795,7 @@ async def apply_gift_user(message, context, text: str):
                    else (chat.first_name or f"id{tg_id}"))
     if not tg_id:
         await message.reply_text(
-            "❌ <b>Пришлите @ник или TG ID</b>",
+            "❌ <b>Не поняли, кого вы ищете</b>\n\n<i>Пришлите @ник друга или его TG ID.</i>",
             parse_mode="HTML",
         )
         return
@@ -876,7 +876,7 @@ async def handle_pay_invoice(query, context, tariff_id: int | None = None,
 
     user = query.from_user
     if not pg.is_configured():
-        await query.answer("Оплата временно недоступна", show_alert=True)
+        await query.answer("Оплата временно недоступна. Попробуйте позже или напишите в поддержку", show_alert=True)
         return
 
     row = await get_paid_sub_by_tg_id(user.id)
@@ -886,7 +886,7 @@ async def handle_pay_invoice(query, context, tariff_id: int | None = None,
     if tariff_id:
         t = await get_tariff(tariff_id)
         if not t or not t[4]:
-            await query.answer("Тариф больше недоступен", show_alert=True)
+            await query.answer("Этот тариф больше недоступен. Выберите другой из списка", show_alert=True)
             await handle_renew_sub(query)
             return
         pay_seconds, price = t[2], int(t[3])
@@ -894,7 +894,7 @@ async def handle_pay_invoice(query, context, tariff_id: int | None = None,
         price = int(settings["price"] or 0)
         pay_seconds = int(settings["pay_period"] or 0)
         if not price or not pay_seconds:
-            await query.answer("Сейчас нет доступных тарифов", show_alert=True)
+            await query.answer("Сейчас нет доступных тарифов. Загляните позже или напишите в поддержку", show_alert=True)
             return
 
     promo_code = None
@@ -1180,7 +1180,7 @@ async def handle_copy_sub(query, context):
     from paidsub.storage import get_paid_sub_by_tg_id
     row = await get_paid_sub_by_tg_id(user_id)
     if not row:
-        await query.answer("Подписка не найдена", show_alert=True)
+        await query.answer("Подписка не найдена. Откройте главное меню — там ваш актуальный статус и оформление", show_alert=True)
         return
     sub_url = primary_sub_url(row[5])
     await context.bot.send_message(
@@ -1196,7 +1196,7 @@ async def handle_qr_code(query, context):
     user_id = query.from_user.id
     row = await get_paid_sub_by_tg_id(user_id)
     if not row:
-        await query.answer("Подписка не найдена", show_alert=True)
+        await query.answer("Подписка не найдена. Откройте главное меню — там ваш актуальный статус и оформление", show_alert=True)
         return
     sub_url = primary_sub_url(row[5])
     try:
@@ -1215,7 +1215,7 @@ async def handle_qr_code(query, context):
         )
         await query.answer()
     except ImportError:
-        await query.answer("QR-генератор недоступен на сервере", show_alert=True)
+        await query.answer("Не получилось сделать QR-код. Пользуйтесь ссылкой подписки — она работает так же", show_alert=True)
 
 
 async def handle_reissue_key(query, context):
@@ -1224,7 +1224,7 @@ async def handle_reissue_key(query, context):
     from paidsub.storage import get_paid_sub_by_tg_id
     row = await get_paid_sub_by_tg_id(query.from_user.id)
     if not row:
-        await query.answer("Подписка не найдена", show_alert=True)
+        await query.answer("Подписка не найдена. Откройте главное меню — там ваш актуальный статус и оформление", show_alert=True)
         return
     await query.edit_message_text(
         "🔁 <b>Перевыпустить ключ?</b>\n\n"
@@ -1248,7 +1248,7 @@ async def handle_reissue_do(query, context):
     user_id = query.from_user.id
     row = await get_paid_sub_by_tg_id(user_id)
     if not row:
-        await query.answer("Подписка не найдена", show_alert=True)
+        await query.answer("Подписка не найдена. Откройте главное меню — там ваш актуальный статус и оформление", show_alert=True)
         return
     sub_id = row[0]
 
@@ -1464,7 +1464,7 @@ async def handle_my_devices(query, context=None):
     user = query.from_user
     row = await get_paid_sub_by_tg_id(user.id)
     if not row:
-        await query.answer("Подписка не найдена", show_alert=True)
+        await query.answer("Подписка не найдена. Откройте главное меню — там ваш актуальный статус и оформление", show_alert=True)
         return
     limit = int(row[8] or 0)
     await query.edit_message_text("📱 Смотрю устройства…")
@@ -1559,7 +1559,7 @@ async def handle_dev_del(query, context, ref: str):
     from paidsub import service as _svc
     row = await get_paid_sub_by_tg_id(query.from_user.id)
     if not row:
-        await query.answer("Подписка не найдена", show_alert=True)
+        await query.answer("Подписка не найдена. Откройте главное меню — там ваш актуальный статус и оформление", show_alert=True)
         return
     res = await _svc.delete_device(row[0], ref, kind="paid", history=False)
     if res.get("ok"):
@@ -1567,7 +1567,7 @@ async def handle_dev_del(query, context, ref: str):
     elif res.get("error") == "gone":
         await query.answer("Это устройство уже отключено", show_alert=True)
     else:
-        await query.answer("Не получилось, попробуйте позже", show_alert=True)
+        await query.answer("Не получилось отключить устройство. Попробуйте позже или напишите в поддержку", show_alert=True)
     await handle_my_devices(query, context)
 
 
@@ -1579,12 +1579,12 @@ async def handle_dev_buy_menu(query, context):
     max_extra = int(cfg.get("device_max_extra") or 5)
     row = await get_paid_sub_by_tg_id(query.from_user.id)
     if not row or price <= 0:
-        await query.answer("Сейчас недоступно", show_alert=True)
+        await query.answer("Сейчас недоступно. Проверьте, что подписка активна, или напишите в поддержку", show_alert=True)
         return
     bought = int(row[18]) if len(row) > 18 and row[18] else 0
     left = max(0, max_extra - bought)
     if left <= 0:
-        await query.answer("Больше устройств добавить нельзя", show_alert=True)
+        await query.answer("Больше устройств добавить нельзя — у вас уже максимум. Если мест не хватает, напишите в поддержку", show_alert=True)
         return
     kb = [[InlineKeyboardButton(f"+{n} — {n * price} ₽", callback_data=f"dev_buy:{n}")]
           for n in range(1, min(3, left) + 1)]
@@ -1610,12 +1610,12 @@ async def handle_dev_buy(query, context, count: int):
     max_extra = int(cfg.get("device_max_extra") or 5)
     row = await get_paid_sub_by_tg_id(user.id)
     if not row or price <= 0 or not int(row[8] or 0):
-        await query.answer("Сейчас недоступно", show_alert=True)
+        await query.answer("Сейчас недоступно. Проверьте, что подписка активна, или напишите в поддержку", show_alert=True)
         return
     bought = int(row[18]) if len(row) > 18 and row[18] else 0
     count = max(1, min(int(count), max(0, max_extra - bought)))
     if not count:
-        await query.answer("Больше устройств добавить нельзя", show_alert=True)
+        await query.answer("Больше устройств добавить нельзя — у вас уже максимум. Если мест не хватает, напишите в поддержку", show_alert=True)
         return
     if not pg.is_configured():
         await query.edit_message_text(

@@ -39,7 +39,7 @@ ADD_PAGE = """<!doctype html>
 <style>
  :root { color-scheme: dark;
          --grad: linear-gradient(120deg, #FFFFFF 0%, #C9CDD3 45%, #8f959e 70%, #E8EAED 100%);
-         --soft: #8A8A92; }
+         --soft: #9C9CA4; }
  * { box-sizing:border-box; }
  body { margin:0; min-height:100vh; display:flex; align-items:center;
         justify-content:center; background:#050505; color:#fff; padding:16px;
@@ -153,7 +153,7 @@ NOT_FOUND_PAGE = """<!doctype html>
 <style>
 :root{--ink:#fff;--soft:#9C9CA4;--line:rgba(255,255,255,.10);
 --grad:linear-gradient(120deg,#FFFFFF 0%,#C9CDD3 45%,#8f959e 70%,#E8EAED 100%);
---ease:cubic-bezier(.22,.8,.24,1)}
+--ease:cubic-bezier(.22,.61,.36,1)}
 *{box-sizing:border-box;margin:0;padding:0}
 body{background:#050505;color:var(--ink);font-family:Manrope,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
 min-height:100dvh;display:flex;align-items:center;justify-content:center;padding:24px;overflow:hidden;position:relative}
@@ -234,7 +234,7 @@ CABINET_PAGE = r"""<!doctype html>
   --warn: #FBBF24; --warn-bg: rgba(251,191,36,.14);
   --bad: #F87171; --bad-bg: rgba(248,113,113,.12);
   --grad: linear-gradient(120deg, #FFFFFF 0%, #C9CDD3 45%, #8f959e 70%, #E8EAED 100%);
-  --ease: cubic-bezier(.22,.9,.28,1);
+  --ease: cubic-bezier(.22,.61,.36,1);
 }
 * { box-sizing: border-box; }
 html { scroll-behavior: smooth; }
