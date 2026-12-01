@@ -79,6 +79,9 @@ from features.staff import (
     handle_helper_support, handle_helper_invite,
 )
 from handlers.confirm import confirm_gate
+from handlers.team import (
+    handle_team_menu, handle_team_pause, handle_team_resume, handle_team_stop,
+)
 from features.blacklist import (
     handle_bl_menu, handle_bl_list, handle_bl_view, handle_bl_add_start, handle_bl_new,
     handle_bl_check_start, handle_bl_add_apply, handle_bl_del, handle_bl_stop, handle_bl_readd,
@@ -396,6 +399,14 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await handle_git_update(query)
     elif data == "dashboard":
         await handle_dashboard(query)
+    elif data == "team_menu":
+        await handle_team_menu(query)
+    elif data == "team_pause":
+        await handle_team_pause(query)
+    elif data == "team_resume":
+        await handle_team_resume(query)
+    elif data == "team_stop":
+        await handle_team_stop(query)
     elif data == "mnt_menu":
         await handle_maintenance_menu(query, context)
     elif data == "mnt_toggle":

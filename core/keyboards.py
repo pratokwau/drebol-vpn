@@ -86,7 +86,7 @@ def admin_keyboard() -> InlineKeyboardMarkup:
         [b("☁️ Yandex Cloud", "yc_menu"), b("💾 Бэкап и перенос", "backup_menu")],
         [b("📄 Документы", "documents_menu"), b("🛟 Поддержка и логи", "support_group_settings")],
         [b(mnt_label, "mnt_menu"), b("🔄 Обновиться с GitHub", "git_update")],
-        [b(f"⏰ Синхронизация · {sync_time}", "morning_menu")],
+        [b(f"⏰ Синхронизация · {sync_time}", "morning_menu"), b("🤖 Команда", "team_menu")],
         [b("◀️ Назад", "back_start")],
     ])
 
