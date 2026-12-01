@@ -833,6 +833,8 @@ _ADMIN_LABELS = {
     "support_close": "💬 Закрыл обращение", "support_reply": "💬 Ответил в поддержке",
     "support_settings": "💬 Настройки поддержки",
     "support_token": "🤖 Токен бота поддержки",
+    "team_pause": "🤖 Команда: пауза", "team_resume": "🤖 Команда: возобновить",
+    "team_stop": "🛑 Команда: стоп всем",
     "tariff_create": "🏷 Создал тариф", "tariff_delete": "🗑 Удалил тариф",
     "tariff_update": "🏷 Изменил тариф",
     "user_dm": "✉️ Написал пользователю", "user_gift": "🎁 Подарил подписку",
@@ -4005,6 +4007,110 @@ async def maintenance_text(request):
                               **_maintenance_snapshot(actor)})
 
 
+# ── Команда агентов: состояние директора и управление (паритет с ТГ) ─────────
+
+def _team_mod():
+    """handlers.team — локальный импорт, как другие вторичные импорты
+    в этом файле (core.maintenance и т.п.): модуль нужен только экрану
+    «Команда», а не всему файлу при импорте."""
+    from handlers import team as team_mod
+    return team_mod
+
+
+def _team_status(state: dict | None, control: dict) -> str:
+    """Статус команды — та же логика, что _status_line в handlers/team.py,
+    только машиной строкой: stopped > paused > running."""
+    if control.get("stop_all"):
+        return "stopped"
+    if control.get("paused") or (state and state.get("paused")):
+        return "paused"
+    return "running"
+
+
+def _team_snapshot(actor) -> dict:
+    """Состояние экрана «Команда» — как render_team_text/team_keyboard
+    в ТГ (handlers/team.py): состояние из team/state.json (сначала
+    state.live.json), флаги управления, статус и is_mark. Состояния нет —
+    state None, экран честно говорит, что оно не опубликовано."""
+    team_mod = _team_mod()
+    state = team_mod.load_team_state()
+    control = team_mod.load_team_control()
+    return {
+        "state": state,
+        "control": control,
+        "status": _team_status(state, control),
+        "is_mark": bool(require_mark(actor)),
+    }
+
+
+async def team_get(request):
+    try:
+        actor = await _require_actor(request)
+    except Exception:
+        return _json_error("no_session", 401)
+    return web.json_response(_team_snapshot(actor))
+
+
+async def team_pause(request):
+    """Пауза команды (как handle_team_pause в ТГ). Только Mark,
+    без подтверждения — пауза обратима одной кнопкой."""
+    actor, err = await _require_mutation(request)
+    if err is not None:
+        return err
+    mark_err = _mark_only(actor)
+    if mark_err is not None:
+        return mark_err
+    team_mod = _team_mod()
+    control = team_mod.load_team_control()
+    team_mod.save_team_control(True, bool(control.get("stop_all")),
+                               _actor_id(actor))
+    await _audit(actor, "team_pause", "")
+    return web.json_response({"ok": True, **_team_snapshot(actor)})
+
+
+async def team_resume(request):
+    """Возобновить команду (как handle_team_resume в ТГ): сбрасываются
+    и пауза, и стоп. Только Mark, без подтверждения."""
+    actor, err = await _require_mutation(request)
+    if err is not None:
+        return err
+    mark_err = _mark_only(actor)
+    if mark_err is not None:
+        return mark_err
+    _team_mod().save_team_control(False, False, _actor_id(actor))
+    await _audit(actor, "team_resume", "")
+    return web.json_response({"ok": True, **_team_snapshot(actor)})
+
+
+async def team_stop(request):
+    """Стоп всем (как handle_team_stop в ТГ — только после «Да» в
+    confirm_gate). Только Mark, двухшаговое подтверждение: останавливает
+    цикл директора до возобновления."""
+    actor, err = await _require_mutation(request)
+    if err is not None:
+        return err
+    mark_err = _mark_only(actor)
+    if mark_err is not None:
+        return mark_err
+    body = await _json_body(request)
+    token = body.get("confirm_token")
+    if not token:
+        summary = ("Остановить всю команду? Директор прекратит все "
+                   "запуски, пока команду не возобновят.")
+        return confirm_needed_response(
+            issue_confirm(actor, "team_stop", {}, summary),
+            summary)
+    payload = take_confirm(actor, token, "team_stop")
+    if payload is None:
+        return _json_error("bad_confirm", 403)
+    team_mod = _team_mod()
+    control = team_mod.load_team_control()
+    team_mod.save_team_control(bool(control.get("paused")), True,
+                               _actor_id(actor))
+    await _audit(actor, "team_stop", "")
+    return web.json_response({"ok": True, **_team_snapshot(actor)})
+
+
 # ── Помощники: добавление, права, удаление (Mark-only) ───────────────────────
 
 async def _helper_welcome(bot, tg_id):
@@ -5263,6 +5369,10 @@ def register(app) -> None:
     app.router.add_post("/maintenance/toggle", maintenance_toggle)
     app.router.add_post("/maintenance/feature", maintenance_feature)
     app.router.add_post("/maintenance/text", maintenance_text)
+    app.router.add_get("/team", team_get)
+    app.router.add_post("/team/pause", team_pause)
+    app.router.add_post("/team/resume", team_resume)
+    app.router.add_post("/team/stop", team_stop)
     app.router.add_get("/netcheck", netcheck_get)
     app.router.add_post("/netcheck/run", netcheck_run)
     app.router.add_get("/links", links_get)
