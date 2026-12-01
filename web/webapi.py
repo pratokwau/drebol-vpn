@@ -974,6 +974,17 @@ def build_app():
         tg_id = await session_user(request)
         if not tg_id:
             return web.json_response({"error": "no_session"}, status=401)
+        err = _maintenance_error(tg_id, "subscription")
+        if err:
+            return web.json_response(err, status=503)
+        # ЧС — через profile(), как раньше: чёрный список видит экран
+        # блокировки, а не подписки (порядок роутера бота: ЧС раньше канала).
+        from features.blacklist import is_blacklisted
+        if not await is_blacklisted(tg_id):
+            if not await _channel_sub_ok(tg_id):
+                return web.json_response(
+                    {"error": "not_subscribed",
+                     "channel_url": _channel_url()}, status=403)
         return web.json_response(await profile(tg_id))
 
     async def subscribe_status(request):
@@ -1002,6 +1013,10 @@ def build_app():
         err = _maintenance_error(tg_id, "subscription")
         if err:
             return web.json_response(err, status=503)
+        if not await _channel_sub_ok(tg_id):
+            return web.json_response(
+                {"error": "not_subscribed",
+                 "channel_url": _channel_url()}, status=403)
         data = await profile(tg_id)
         url = ((data.get("subscription") or {}).get("url") or "")
         if not url:
@@ -1192,6 +1207,10 @@ def build_app():
         err = _maintenance_error(tg_id, None)
         if err:
             return web.json_response(err, status=503)
+        if not await _channel_sub_ok(tg_id):
+            return web.json_response(
+                {"error": "not_subscribed",
+                 "channel_url": _channel_url()}, status=403)
         body = await _json_body(request)
         ref = str(body.get("hwid") or "")
         if not ref:
@@ -1229,6 +1248,10 @@ def build_app():
         err = _maintenance_error(tg_id, "reissue")
         if err:
             return web.json_response(err, status=503)
+        if not await _channel_sub_ok(tg_id):
+            return web.json_response(
+                {"error": "not_subscribed",
+                 "channel_url": _channel_url()}, status=403)
         from paidsub.storage import add_history, get_paid_sub_by_tg_id, update_paid_sub_field
         from services.panel import get_client_info, reissue_subscription
         row = await get_paid_sub_by_tg_id(tg_id)
@@ -1262,6 +1285,10 @@ def build_app():
         from features.blacklist import is_blacklisted
         if await is_blacklisted(tg_id):
             return web.json_response({"error": "blocked"}, status=403)
+        if not await _channel_sub_ok(tg_id):
+            return web.json_response(
+                {"error": "not_subscribed",
+                 "channel_url": _channel_url()}, status=403)
         from core.database import last_paid_period, list_tariffs
         from paidsub.storage import get_paid_sub_by_tg_id, parse_sub_date
         from paidsub.time_parser import fmt_duration
@@ -1337,6 +1364,13 @@ def build_app():
         tg_id = await session_user(request)
         if not tg_id:
             return web.json_response({"error": "no_session"}, status=401)
+        err = _maintenance_error(tg_id, "payments")
+        if err:
+            return web.json_response(err, status=503)
+        if not await _channel_sub_ok(tg_id):
+            return web.json_response(
+                {"error": "not_subscribed",
+                 "channel_url": _channel_url()}, status=403)
         try:
             limit = int(request.query.get("limit", "10"))
         except Exception:
@@ -1421,6 +1455,10 @@ def build_app():
         from features.blacklist import is_blacklisted
         if await is_blacklisted(tg_id):
             return web.json_response({"error": "blocked"}, status=403)
+        if not await _channel_sub_ok(tg_id):
+            return web.json_response(
+                {"error": "not_subscribed",
+                 "channel_url": _channel_url()}, status=403)
         body = await _json_body(request)
         code = str(body.get("code") or "").strip()
         if not code or len(code) > 64:
@@ -1466,6 +1504,10 @@ def build_app():
         err = _maintenance_error(tg_id, "payments")
         if err:
             return web.json_response(err, status=503)
+        if not await _channel_sub_ok(tg_id):
+            return web.json_response(
+                {"error": "not_subscribed",
+                 "channel_url": _channel_url()}, status=403)
         from paidsub.storage import get_paid_sub_by_tg_id, update_paid_sub_field
         row = await get_paid_sub_by_tg_id(tg_id)
         if row:
@@ -1588,6 +1630,10 @@ def build_app():
         from features.blacklist import is_blacklisted
         if await is_blacklisted(tg_id):
             return web.json_response({"error": "blocked"}, status=403)
+        if not await _channel_sub_ok(tg_id):
+            return web.json_response(
+                {"error": "not_subscribed",
+                 "channel_url": _channel_url()}, status=403)
         from config import load_config
         from core.database import list_tariffs
         from paidsub.handlers import _paid_presets_ready
@@ -1869,6 +1915,10 @@ def build_app():
         from features.blacklist import is_blacklisted
         if await is_blacklisted(tg_id):
             return web.json_response({"error": "blocked"}, status=403)
+        if not await _channel_sub_ok(tg_id):
+            return web.json_response(
+                {"error": "not_subscribed",
+                 "channel_url": _channel_url()}, status=403)
         from core.database import list_tariffs
         from paidsub.time_parser import fmt_duration
         tariffs = await list_tariffs(only_active=True)
@@ -1899,6 +1949,10 @@ def build_app():
         from features.blacklist import is_blacklisted
         if await is_blacklisted(tg_id):
             return web.json_response({"error": "blocked"}, status=403)
+        if not await _channel_sub_ok(tg_id):
+            return web.json_response(
+                {"error": "not_subscribed",
+                 "channel_url": _channel_url()}, status=403)
         try:
             res = await _resolve_gift_recipient(tg_id, body.get("target"))
         except ValueError as ex:
@@ -2080,6 +2134,13 @@ def build_app():
         tg_id = await session_user(request)
         if not tg_id:
             return web.json_response({"error": "no_session"}, status=401)
+        err = _maintenance_error(tg_id, "payments")
+        if err:
+            return web.json_response(err, status=503)
+        if not await _channel_sub_ok(tg_id):
+            return web.json_response(
+                {"error": "not_subscribed",
+                 "channel_url": _channel_url()}, status=403)
         try:
             pid = int(request.query.get("id") or 0)
         except (TypeError, ValueError):

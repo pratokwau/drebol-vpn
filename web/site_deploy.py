@@ -858,6 +858,8 @@ body.tg-fullscreen .tabs { top:96px; }
  var PAY_SHOWN = 10;
  function morePayments() {
    api("/api/payments?limit=" + (PAY_SHOWN + 10)).then(function (r) {
+     if (r.data && (r.data.error === "maintenance" || r.data.error === "feature_off" ||
+                    r.data.error === "not_subscribed")) { load(true); return; }
      if (r.status !== 200 || !r.data.payments) { toast("Не получилось — попробуйте позже."); return; }
      var grew = r.data.payments.length > PAY_SHOWN;
      PAY_SHOWN = r.data.payments.length;
@@ -1515,7 +1517,7 @@ body.tg-fullscreen .tabs { top:96px; }
        if (opening && !img.getAttribute("src")) {
          fetch(API + "/api/qr", {headers: {"Authorization": "Bearer " + token()}})
            .then(function (r) {
-             if (r.status === 503) { load(true); return null; }
+             if (r.status === 503 || r.status === 403) { load(true); return null; }
              if (!r.ok) { throw new Error("qr"); }
              return r.blob();
            })
@@ -1672,6 +1674,7 @@ body.tg-fullscreen .tabs { top:96px; }
    if (needsSubscribe()) { body.innerHTML = subscribeBox("loadRenew"); return; }
    api("/api/renew-options").then(function (r) {
      if (mntErr(r, body)) { return; }
+     if (r.data && r.data.error === "not_subscribed") { body.innerHTML = subscribeBox("loadRenew", r.data.channel_url); return; }
      if (r.status !== 200 || !r.data.tariffs) {
        body.innerHTML = '<p class="card-sub">Продление сейчас недоступно. ' +
                         "Попробуйте позже или продлите в боте.</p>";
@@ -1751,6 +1754,7 @@ body.tg-fullscreen .tabs { top:96px; }
          return;
        }
        if (r.data && r.data.error === "maintenance") { load(true); return; }
+       if (r.data && r.data.error === "not_subscribed") { load(true); return; }
        if (r.data && r.data.error === "feature_off") { haptic("error"); toast("⏸ Оплата временно недоступна."); return; }
        haptic("error");
        var msg = (r.data && r.data.message)
@@ -1851,6 +1855,7 @@ body.tg-fullscreen .tabs { top:96px; }
    giftTariffs = {}; giftTariff = null; giftRcpt = null; giftPayUrl = "";
    api("/api/gift-options").then(function (r) {
      if (mntErr(r, body)) { return; }
+     if (r.data && r.data.error === "not_subscribed") { body.innerHTML = subscribeBox("loadGift", r.data.channel_url); return; }
      if (r.status !== 200 || !r.data.tariffs) {
        body.innerHTML = '<p class="card-sub">Подарок сейчас недоступен. ' +
                         "Попробуйте позже или подарите в боте.</p>";
@@ -2098,6 +2103,7 @@ body.tg-fullscreen .tabs { top:96px; }
    buyTariffs = {}; buyPayUrl = ""; buyPendingUrl = "";
    api("/api/buy-options").then(function (r) {
      if (mntErr(r, body)) { return; }
+     if (r.data && r.data.error === "not_subscribed") { body.innerHTML = subscribeBox("loadBuy", r.data.channel_url); return; }
      if (r.status !== 200 || !r.data.tariffs) {
        var msg = "Получить подписку сейчас не получится. Попробуйте позже или оформите в боте.";
        if (r.data && r.data.error === "has_sub") { msg = "У вас уже есть подписка."; }
@@ -2372,6 +2378,33 @@ body.tg-fullscreen .tabs { top:96px; }
    if (!quiet) { showSkeleton(); }
    return api("/api/me").then(function (r) {
      if (r.status === 200) { say(""); return render(r.data); }
+     if (r.status === 503 && r.data &&
+         (r.data.error === "maintenance" || r.data.error === "feature_off")) {
+       // Техработы / выключенная функция — их экран, сессию не чистим:
+       // после работ тот же load() отдаст 200. Текст — из ответа гейта.
+       say("");
+       document.getElementById("login").className = "hide";
+       document.getElementById("app").className = "";
+       document.getElementById("out").classList.remove("hide");
+       if (r.data.error === "maintenance") {
+         window.MAINTENANCE = {maintenance: true, off: [], text: r.data.text || ""};
+         document.getElementById("body").innerHTML = maintenanceHtml();
+       } else {
+         document.getElementById("body").innerHTML = featureOffHtml(r.data.feature || "subscription");
+       }
+       return;
+     }
+     if (r.status === 403 && r.data && r.data.error === "not_subscribed") {
+       // Без подписки на канал — экран подписки, сессию не чистим.
+       say("");
+       window.CHANNEL = {force_subscribe: true, subscribed: false,
+                         channel_url: r.data.channel_url || ""};
+       document.getElementById("login").className = "hide";
+       document.getElementById("app").className = "";
+       document.getElementById("out").classList.remove("hide");
+       document.getElementById("body").innerHTML = '<div class="card">' + subscribeBox("load", r.data.channel_url) + "</div>";
+       return;
+     }
      setToken("");
      showLogin();
      if (r.status !== 401) { fail("получить данные", "ответ " + r.status); }
