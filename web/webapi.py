@@ -1317,6 +1317,118 @@ def build_app():
             pass
         return web.json_response({"ok": True})
 
+    def _session_public_id(token: str) -> str:
+        """Публичный id сессии — sha256 токена. Обратимо не вычислить,
+        а отозвать по нему можно: бэкенд перебирает живые сессии и
+        сравнивает хеши. Сам токен клиенту не возвращается никогда.
+        Тот же приём, что у сессий веб-админки (admin_api.py)."""
+        return hashlib.sha256((token or "").encode()).hexdigest()
+
+    async def _live_web_sessions(tg_id: int) -> list:
+        """Живые сессии человека: (token, source, created_at, seen_at,
+        expires_at), свежие сверху. Локальный запрос — core не трогается
+        (прецедент: обогащение в admin_users.py, _latest_pending здесь)."""
+        import aiosqlite
+        from core.database import DB_PATH
+        async with aiosqlite.connect(DB_PATH) as db:
+            async with db.execute(
+                "SELECT token, source, created_at, seen_at, expires_at"
+                " FROM web_sessions WHERE tg_id = ?"
+                " AND expires_at > CURRENT_TIMESTAMP"
+                " ORDER BY seen_at DESC", (tg_id,)) as cur:
+                return await cur.fetchall()
+
+    async def _current_token(request) -> str:
+        return request.headers.get("Authorization", "").replace(
+            "Bearer ", "").strip()
+
+    async def profile_sessions(request):
+        """Свои живые сессии кабинета: способ входа, даты, какая —
+        текущая. Токены наружу не выходят, только их sha256."""
+        tg_id = await session_user(request)
+        if not tg_id:
+            return web.json_response({"error": "no_session"}, status=401)
+        err = _maintenance_error(tg_id, None)
+        if err:
+            return web.json_response(err, status=503)
+        current = _session_public_id(await _current_token(request))
+        rows = await _live_web_sessions(tg_id)
+        return web.json_response({"ok": True, "sessions": [
+            {"id": _session_public_id(r[0]), "source": r[1],
+             "created_at": str(r[2]), "seen_at": str(r[3]),
+             "expires_at": str(r[4]),
+             "is_current": _session_public_id(r[0]) == current}
+            for r in rows]})
+
+    async def profile_session_revoke(request):
+        """Отзыв одной своей сессии. Свою текущую отозвать нельзя —
+        иначе человек выкинет сам себя из кабинета (выход — кнопка
+        «Выйти», она роняет только свою сессию)."""
+        tg_id = await session_user(request)
+        if not tg_id:
+            return web.json_response({"error": "no_session"}, status=401)
+        err = _maintenance_error(tg_id, None)
+        if err:
+            return web.json_response(err, status=503)
+        sid = str(request.match_info.get("sid") or "")
+        if len(sid) != 64 or any(c not in "0123456789abcdef" for c in sid):
+            return web.json_response({"error": "bad_session"}, status=400)
+        from core.database import web_session_drop
+        token = await _current_token(request)
+        if _session_public_id(token) == sid:
+            return web.json_response({"error": "self_session"}, status=409)
+        target = None
+        for r in await _live_web_sessions(tg_id):
+            if _session_public_id(r[0]) == sid:
+                target = r[0]
+                break
+        if target is None:
+            return web.json_response({"error": "session_not_found"}, status=404)
+        await web_session_drop(target)
+        try:
+            from core.database import log_activity
+            await log_activity(tg_id, "ev:cabinet_session_revoked",
+                               "закрыта одна сессия кабинета")
+        except Exception:
+            pass
+        return web.json_response({"ok": True})
+
+    async def profile_sessions_revoke_all(request):
+        """Закрыть все свои сессии, кроме текущей. Владелец узнаёт
+        об этом в Telegram — как при смене почты/пароля."""
+        tg_id = await session_user(request)
+        if not tg_id:
+            return web.json_response({"error": "no_session"}, status=401)
+        err = _maintenance_error(tg_id, None)
+        if err:
+            return web.json_response(err, status=503)
+        from core.database import web_sessions_drop_user
+        token = await _current_token(request)
+        rows = await _live_web_sessions(tg_id)
+        dropped = sum(1 for r in rows
+                      if _session_public_id(r[0]) != _session_public_id(token))
+        await web_sessions_drop_user(tg_id, keep_token=token)
+        try:
+            from core.database import log_activity
+            await log_activity(tg_id, "ev:cabinet_sessions_revoked",
+                               f"закрыто сессий кабинета на других "
+                               f"устройствах: {dropped}")
+        except Exception:
+            pass
+        if dropped and _bot is not None:
+            try:
+                await _bot.send_message(
+                    chat_id=tg_id,
+                    text=f"🔒 <b>Закрыты сессии кабинета Drebol VPN</b>\n\n"
+                         f"Закрыто сессий на других устройствах: {dropped}.\n"
+                         "Текущая сессия продолжает работать.\n\n"
+                         "Если это были не вы — смените пароль в кабинете.",
+                    parse_mode="HTML")
+            except Exception as ex:
+                logging.error("кабинет: не удалось отправить уведомление "
+                              "о закрытии сессий: %s", ex)
+        return web.json_response({"ok": True, "revoked": dropped})
+
     async def device_delete(request):
         """Человек отключает своё устройство — то же, что кнопка в боте."""
         tg_id = await session_user(request)
@@ -2391,6 +2503,12 @@ def build_app():
     app.router.add_post("/api/auth/reset", auth_reset)
     app.router.add_post("/api/profile/email", profile_email)
     app.router.add_post("/api/profile/password", profile_password)
+    app.router.add_get("/api/profile/sessions", profile_sessions)
+    # revoke-all — раньше {sid}, иначе aiohttp примет его за id сессии.
+    app.router.add_post("/api/profile/sessions/revoke-all",
+                        profile_sessions_revoke_all)
+    app.router.add_post("/api/profile/sessions/{sid}/revoke",
+                        profile_session_revoke)
     app.router.add_get("/api/me", me)
     app.router.add_get("/api/subscribe-status", subscribe_status)
     app.router.add_get("/api/info", info)

@@ -913,6 +913,92 @@ body.tg-fullscreen .tabs { top:96px; }
      "</div></div>";
  }
 
+ // Активные сессии — входы в кабинет с разных устройств: способ входа,
+ // даты, какая сессия текущая. Тело грузится отдельно (loadSessions),
+ // чтобы список обновлялся без перезагрузки всей страницы.
+ function sessionsCard() {
+   return '<div data-sec="profile"><div class="card">' + title("lock", "Активные сессии") +
+     '<p class="card-sub">Входы в кабинет с разных устройств. Завершите лишние, если узнали чужой вход.</p>' +
+     '<div id="sessions-body">' + skelBody() + '</div>' +
+     '<p class="form-note" id="sessions-note"></p>' +
+     "</div></div>";
+ }
+
+ var SESSION_SOURCE = {widget: "Telegram", webapp: "Telegram WebApp", password: "По почте и паролю"};
+ // Строка сессии — как deviceRow: способ входа, даты, кнопка «Завершить»
+ // у чужих. Текущая помечается, её завершить нельзя (выход — «Выйти»).
+ function sessionRow(s) {
+   var label = SESSION_SOURCE[s.source] || s.source || "Кабинет";
+   var when = "Вход: " + (fmtDate(s.created_at) || s.created_at) +
+              " · Активность: " + (fmtDate(s.seen_at) || s.seen_at) +
+              " · Действует до: " + (fmtDate(s.expires_at) || s.expires_at);
+   return '<div class="dev"><span class="dico">' + ICON.lock +
+          '</span><div class="dbody"><b>' + esc(label) + (s.is_current ? " · это устройство" : "") +
+          "</b><small>" + esc(when) + "</small></div>" +
+          (s.is_current ? "" : '<button class="btn-mini" type="button" data-revoke="' + esc(s.id) +
+          '">Завершить</button>') + "</div>";
+ }
+ function loadSessions() {
+   var body = document.getElementById("sessions-body");
+   var note = document.getElementById("sessions-note");
+   if (!body) { return; }
+   api("/api/profile/sessions")
+     .then(function (r) {
+       if (r.status === 503 || r.status === 403) { load(true); return; }
+       if (r.status !== 200 || !r.data || !r.data.sessions) {
+         body.innerHTML = errRetry("loadSessions", "Не удалось загрузить сессии.");
+         return;
+       }
+       var items = r.data.sessions;
+       if (!items.length) {
+         body.innerHTML = '<p class="card-sub">Активных сессий нет.</p>';
+         return;
+       }
+       var html = items.map(sessionRow).join("");
+       if (items.length > 1) {
+         html += '<div class="stack" style="margin-top:12px"><button class="btn btn-ghost btn-danger" type="button" id="sessions-revoke-all">Завершить все остальные</button></div>';
+       }
+       body.innerHTML = html;
+       if (note) { note.textContent = ""; }
+       var all = document.getElementById("sessions-revoke-all");
+       if (all) { all.onclick = revokeAllSessions; }
+       var btns = body.querySelectorAll("[data-revoke]");
+       btns.forEach(function (b) {
+         b.onclick = function () { revokeSession(b.getAttribute("data-revoke")); };
+       });
+     })
+     .catch(function () {
+       body.innerHTML = errRetry("loadSessions", "Не удалось загрузить сессии.");
+     });
+ }
+ function revokeSession(sid) {
+   askConfirm("Завершить эту сессию? На том устройстве кабинет закроется — войти можно будет заново.", function () {
+     api("/api/profile/sessions/" + encodeURIComponent(sid) + "/revoke", {method: "POST", body: "{}"})
+       .then(function (r) {
+         if (r.status === 200) { toast("Сессия завершена"); haptic(); loadSessions(); return; }
+         if (r.data && r.data.error === "maintenance") { load(true); return; }
+         if (r.data && r.data.error === "session_not_found") { toast("Сессия уже закрыта"); loadSessions(); return; }
+         if (r.data && r.data.error === "self_session") { toast("Свою текущую сессию завершить нельзя — используйте «Выйти»"); return; }
+         haptic("error"); toast("Не получилось — попробуйте позже.");
+       })
+       .catch(function () { haptic("error"); toast("Не получилось — попробуйте позже."); });
+   });
+ }
+ function revokeAllSessions() {
+   askConfirm("Завершить все сессии, кроме этой? На других устройствах кабинет закроется.", function () {
+     api("/api/profile/sessions/revoke-all", {method: "POST", body: "{}"})
+       .then(function (r) {
+         if (r.status === 200) {
+           toast(r.data && r.data.revoked ? "Закрыто сессий: " + r.data.revoked : "Других сессий нет");
+           haptic(); loadSessions(); return;
+         }
+         if (r.data && r.data.error === "maintenance") { load(true); return; }
+         haptic("error"); toast("Не получилось — попробуйте позже.");
+       })
+       .catch(function () { haptic("error"); toast("Не получилось — попробуйте позже."); });
+   });
+ }
+
  // Скелетон на время загрузки /api/me — вместо пустого экрана
  function showSkeleton() {
    document.getElementById("login").className = "hide";
@@ -1038,6 +1124,7 @@ body.tg-fullscreen .tabs { top:96px; }
      var pay0 = paymentsCard(p);
      if (pay0) { out.push(pay0); }
      out.push(profileCard(p));
+     out.push(sessionsCard());
      // Инфо: как подключиться, цены, о сервисе — как экран «ℹ️ Инфо» в боте.
      out.push(infoCard());
      out.push('<div data-sec="sub"><div class="stack" style="margin-top:6px">' +
@@ -1157,6 +1244,7 @@ body.tg-fullscreen .tabs { top:96px; }
    var ref = referralCard(p);
    if (ref) { out.push('<div data-sec="friends">' + ref + "</div>"); }
    out.push(profileCard(p));
+   out.push(sessionsCard());
 
    // Инфо: как подключиться, цены, о сервисе — как экран «ℹ️ Инфо» в боте.
    out.push(infoCard());
@@ -1609,6 +1697,9 @@ body.tg-fullscreen .tabs { top:96px; }
          .catch(function () { note.textContent = "Не получилось — попробуйте позже."; });
      });
    }
+   // Активные сессии — список грузится отдельно, чтобы обновляться
+   // без перезагрузки всей страницы.
+   if (document.getElementById("sessions-body")) { loadSessions(); }
  }
 
  // Продление: тарифы, счёт, ожидание подтверждения. Подтверждение
