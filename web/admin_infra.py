@@ -853,6 +853,7 @@ _ADMIN_LABELS = {
     "subs_presets_update": "⚙️ Пресеты подписок",
     "admin_subs_presets_update": "⚙️ Пресеты админских подписок",
     "support_close": "💬 Закрыл обращение", "support_reply": "💬 Ответил в поддержке",
+    "support_reopen": "💬 Переоткрыл обращение", "support_templates": "💬 Шаблоны ответов",
     "support_settings": "💬 Настройки поддержки",
     "support_token": "🤖 Токен бота поддержки",
     "team_pause": "🤖 Команда: пауза", "team_resume": "🤖 Команда: возобновить",
@@ -2590,6 +2591,8 @@ async def support_topics(request):
     status = (request.query.get("status") or "open").strip()
     if status not in ("open", "closed"):
         return _json_error("bad_status", 400)
+    q = (request.query.get("q") or "").strip()
+    unread_only = (request.query.get("unread") or "").strip() == "1"
     from core.database import DB_PATH, get_user_info, support_stats
     import aiosqlite
     # last_msg_at и непрочитанные — локальный запрос: те же таблицы и
@@ -2614,10 +2617,29 @@ async def support_topics(request):
                        "unread": int(r[5] or 0),
                        "first_name": (info[1] if info else "") or "",
                        "username": (info[2] if info else "") or ""})
+    if q or unread_only:
+        # Поиск — в Python с casefold, как поиск оплат: SQL LIKE в
+        # SQLite нечувствителен к регистру только для ASCII, и «иван»
+        # не нашёл бы «Иван». Тем мало, фильтрация после выборки;
+        # счётчики вкладок — глобальные, как в списке пользователей.
+        needle = q.casefold().lstrip("@")
+        filtered = []
+        for t in topics:
+            if unread_only and not t["unread"]:
+                continue
+            if needle and needle not in (t["first_name"] or "").casefold() \
+                    and needle not in (t["username"] or "").casefold() \
+                    and needle not in str(t["user_id"]) \
+                    and needle not in (t["topic_name"] or "").casefold():
+                continue
+            filtered.append(t)
+        topics = filtered
     stats = await support_stats()
     return web.json_response({
         "stats": stats,
         "status": status,
+        "q": q,
+        "unread": unread_only,
         "counts": {"open": int(stats.get("open_topics") or 0),
                    "closed": int(stats.get("closed_total") or 0)},
         "topics": topics,
@@ -3788,6 +3810,170 @@ async def support_topic_close(request):
     await _sync_support_topic_icon(bot, user_id)
     await _audit(actor, "support_close", f"user_id={user_id}")
     return web.json_response({"ok": True})
+
+
+async def support_topic_reopen(request):
+    """Переоткрыть закрытую тему явно, без сообщения юзеру.
+
+    Как молчаливое переоткрытие в support_bot._ensure_topic при новом
+    сообщении юзера: статус open + иконка темы, пользователю ничего не
+    шлётся — следующий ответ дойдёт сам. Уже открытая тема — ok
+    с reopened=False (как close идемпотентен в другую сторону).
+    """
+    actor, err = await _require_mutation(request)
+    if err is not None:
+        return err
+    try:
+        user_id = int(request.match_info.get("user_id") or 0)
+    except (TypeError, ValueError):
+        user_id = 0
+    if not user_id:
+        return _json_error("bad_request")
+    from core.database import get_support_topic, set_support_topic_status
+    topic = await get_support_topic(user_id)
+    if not topic:
+        return _json_error("no_topic", 404)
+    reopened = False
+    if topic[2] == "closed":
+        await set_support_topic_status(user_id, "open")
+        await _sync_support_topic_icon(get_bot(), user_id)
+        reopened = True
+    await _audit(actor, "support_reopen",
+                 f"user_id={user_id}" + ("" if reopened else " already_open"))
+    return web.json_response({"ok": True, "reopened": reopened})
+
+
+async def support_topic_export(request):
+    """Вся переписка темы одним CSV: Дата / От / Текст / Вложение.
+
+    Тот же порядок, что get_support_messages (старые сверху), тот же
+    cap EXPORT_MAX_ROWS=5000 и 409 too_large с total, что экспорт
+    активности пользователя; текст — через _scrub, как logs_export.
+    """
+    try:
+        await _require_actor(request)
+    except Exception:
+        return _json_error("no_session", 401)
+    try:
+        user_id = int(request.match_info.get("user_id") or 0)
+    except (TypeError, ValueError):
+        user_id = 0
+    if not user_id:
+        return _json_error("bad_request")
+    from core.database import DB_PATH, SUPPORT_PLACEHOLDERS, get_support_topic
+    topic = await get_support_topic(user_id)
+    if not topic:
+        return _json_error("no_topic", 404)
+    from datetime import date
+    from handlers.control import EXPORT_MAX_ROWS
+    import aiosqlite
+    import csv
+    import io
+    async with aiosqlite.connect(DB_PATH) as db:
+        async with db.execute(
+                "SELECT COUNT(*) FROM support_messages WHERE user_id = ?",
+                (user_id,)) as cur:
+            total = (await cur.fetchone())[0]
+        if total > EXPORT_MAX_ROWS:
+            return web.json_response(
+                {"error": "too_large", "total": total,
+                 "max": EXPORT_MAX_ROWS}, status=409)
+        async with db.execute(
+                "SELECT datetime(created_at, 'localtime'), from_admin, "
+                "text, file_type FROM support_messages WHERE user_id = ? "
+                "ORDER BY created_at ASC, id ASC", (user_id,)) as cur:
+            rows = await cur.fetchall()
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["Дата", "От", "Текст", "Вложение"])
+    for created_at, from_admin, text, file_type in rows:
+        label = ""
+        if file_type:
+            label = SUPPORT_PLACEHOLDERS.get(file_type, "📎 Вложение")
+            label = label.replace("{name}", "файл")
+        w.writerow([str(created_at or ""),
+                    "Админ" if from_admin else "Юзер",
+                    text or "", label])
+    text = _scrub(buf.getvalue())
+    fname = (f"drebol-support-{user_id}-"
+             f"{date.today().isoformat()}.csv")
+    return web.Response(
+        text=text, content_type="text/csv", charset="utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{fname}"'})
+
+
+# ── Шаблоны ответов поддержки ─────────────────────────────────────────────
+_SUPPORT_TEMPLATES_KEY = "support_templates"
+_SUPPORT_TEMPLATES_MAX = 20
+_SUPPORT_TEMPLATE_TITLE_MAX = 80
+_SUPPORT_TEMPLATE_TEXT_MAX = 4000
+
+
+def _support_templates_normalized(raw) -> list:
+    """Шаблоны из конфига — только валидные записи {title, text}.
+
+    Пустые и битые записи пропускаются: конфиг правит только этот
+    эндпоинт, но чтение не должно падать на мусоре.
+    """
+    if not isinstance(raw, list):
+        return []
+    out = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        title = str(item.get("title") or "").strip()
+        text = str(item.get("text") or "").strip()
+        if not title or not text:
+            continue
+        out.append({"title": title, "text": text})
+        if len(out) >= _SUPPORT_TEMPLATES_MAX:
+            break
+    return out
+
+
+async def support_templates_get(request):
+    try:
+        await _require_actor(request)
+    except Exception:
+        return _json_error("no_session", 401)
+    from config import load_config
+    cfg = load_config()
+    return web.json_response(
+        {"templates": _support_templates_normalized(
+            cfg.get(_SUPPORT_TEMPLATES_KEY))})
+
+
+async def support_templates_save(request):
+    """Сохранить шаблоны целиком (полная замена списка).
+
+    Тот же ключ и тот же atomic_update, что подпись канала
+    (channel_signature): список правится только здесь, generic
+    PATCH /settings его не трогает.
+    """
+    actor, err = await _require_mutation(request)
+    if err is not None:
+        return err
+    body = await _json_body(request)
+    raw = body.get("templates")
+    if not isinstance(raw, list) or len(raw) > _SUPPORT_TEMPLATES_MAX:
+        return _json_error("bad_value")
+    cleaned = []
+    for item in raw:
+        if not isinstance(item, dict):
+            return _json_error("bad_value")
+        title, text = item.get("title"), item.get("text")
+        if not isinstance(title, str) or not isinstance(text, str):
+            return _json_error("bad_value")
+        title, text = title.strip(), text.strip()
+        if (not title or len(title) > _SUPPORT_TEMPLATE_TITLE_MAX
+                or not text or len(text) > _SUPPORT_TEMPLATE_TEXT_MAX):
+            return _json_error("bad_value")
+        cleaned.append({"title": title, "text": text})
+    from config import atomic_update
+    atomic_update(
+        lambda cfg: cfg.__setitem__(_SUPPORT_TEMPLATES_KEY, cleaned))
+    await _audit(actor, "support_templates", f"count={len(cleaned)}")
+    return web.json_response({"ok": True, "templates": cleaned})
 
 
 # ── Настройки поддержки ──────────────────────────────────────────────────────
@@ -5548,6 +5734,10 @@ def register(app) -> None:
     app.router.add_post("/support/topics/{user_id}/reply", support_topic_reply)
     app.router.add_get("/media/{file_id}", media_get)
     app.router.add_post("/support/topics/{user_id}/close", support_topic_close)
+    app.router.add_post("/support/topics/{user_id}/reopen", support_topic_reopen)
+    app.router.add_get("/support/topics/{user_id}/export", support_topic_export)
+    app.router.add_get("/support/templates", support_templates_get)
+    app.router.add_post("/support/templates", support_templates_save)
     app.router.add_get("/downtime", downtime_get)
     app.router.add_get("/online", online_get)
     app.router.add_get("/web-access", web_access_get)

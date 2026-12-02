@@ -961,6 +961,7 @@ label.chk input{width:auto;margin:0}
         <div class="card"><h2>Обращения</h2><p class="sub">Темы в группе поддержки. Ответ уходит юзеру тем же путём, что и ответ из группы.</p>
           <div class="btnrow" id="topics-tabs" style="flex-wrap:wrap"></div>
           <div class="btnrow"><button id="btn-support" class="ghost">Обновить список</button></div>
+          <div class="btnrow"><input id="topics-q" placeholder="Поиск: имя, @username, tg_id или название темы"><label><input id="topics-unread" type="checkbox"> только непрочитанные</label><button id="btn-topics-search" class="ghost">Найти</button></div>
           <div id="topics-out"></div>
         </div>
         <div class="card"><h2>Ответ пользователю</h2>
@@ -968,13 +969,20 @@ label.chk input{width:auto;margin:0}
           <div class="btnrow"><button id="btn-sup-open" class="ghost">Открыть тему</button><span id="sup-status" class="mut"></span></div>
           <div id="sup-msgs"></div>
           <div class="btnrow" id="sup-pager"></div>
+          <div class="btnrow"><select id="sup-tpl-sel"><option value="">Шаблон…</option></select><button id="btn-sup-tpl-ins" class="ghost">Вставить</button></div>
           <textarea id="sup-text" placeholder="ответ юзеру"></textarea>
           <label>Файл (необязательно, до 10 МБ): фото — картинкой, видео — видео, аудио — аудио, остальное — документом. Подпись — текст выше.</label>
           <input id="sup-file" type="file">
           <div class="btnrow"><button id="btn-sup-file-del" class="ghost">✕ Убрать файл</button><span id="sup-file-msg" class="mut"></span></div>
           <label><input id="sup-close" type="checkbox"> закрыть обращение после ответа</label>
-          <div class="btnrow"><button id="btn-sup-reply">Ответить</button><button id="btn-sup-close" class="ghost">Закрыть обращение</button></div>
+          <div class="btnrow"><button id="btn-sup-reply">Ответить</button><button id="btn-sup-close" class="ghost">Закрыть обращение</button><button id="btn-sup-reopen" class="ghost" style="display:none">↩ Переоткрыть</button><button id="btn-sup-export" class="ghost">⬇ Экспорт переписки</button></div>
           <span id="sup-msg" class="mut"></span>
+        </div>
+        <div class="card"><h2>Шаблоны ответов</h2><p class="sub">Быстрые ответы для переписки: выберите шаблон над полем ответа — и он вставится в текст. Сохраняются сразу при добавлении и удалении.</p>
+          <div id="sup-tpl-list"></div>
+          <input id="sup-tpl-title" placeholder="Название шаблона" maxlength="80">
+          <textarea id="sup-tpl-text" placeholder="Текст шаблона" maxlength="4000"></textarea>
+          <div class="btnrow"><button id="btn-sup-tpl-add" class="ghost">Добавить шаблон</button><span id="sup-tpl-msg" class="mut"></span></div>
         </div>
         <div class="card"><h2>Настройки поддержки</h2>
           <input id="ss-group" type="number" placeholder="ID группы поддержки (0 — очистить)">
@@ -1090,6 +1098,7 @@ const ERR_RU = {action_failed: "Действие не выполнено", accou
   git_failed: "Git-обновление не удалось", git_timeout: "Git-обновление не уложилось в тайм-аут", lte_check_failed: "Проверка LTE не удалась",
   mark_only: "Доступно только главному администратору", no_bot: "Бот недоступен", no_session: "Сессия истекла — войдите заново",
   no_sub: "Подписки нет", no_tg_id: "Не задан Telegram ID", not_admin: "Нет прав администратора", not_found: "Не найдено",
+  no_topic: "Обращение не найдено",
   panel_failed: "Панель недоступна", password_mismatch: "Пароли не совпадают", presets_not_ready: "Пресеты ещё не готовы",
   probe_failed: "Проверка не удалась", request_not_found: "Заявка не найдена", self_session: "Свою текущую сессию отозвать нельзя — используйте кнопку «Выйти»", send_failed: "Не получилось отправить",
   server: "Ошибка сервера", service_not_ready: "Сервис ещё не готов", session_not_found: "Сессия не найдена — она уже истекла или отозвана", too_large: "Слишком большой объём", too_many: "Слишком много",
@@ -5772,7 +5781,9 @@ let topicsStatus = "open";
 const TOPICS_TABS = {open: "Открытые", closed: "Закрытые"};
 async function loadTopics(){
   let r;
-  try { r = await api("/support/topics?status=" + topicsStatus); }
+  const q = ($("topics-q").value || "").trim();
+  const un = $("topics-unread").checked ? "&unread=1" : "";
+  try { r = await api("/support/topics?status=" + topicsStatus + (q ? "&q=" + encodeURIComponent(q) : "") + un); }
   catch(e) { $("topics-out").innerHTML = '<p class="err">Ошибка загрузки</p>'; return; }
   if (r.status !== 200) { renderOut("topics-out", r.data); return; }
   const counts = r.data.counts || {};
@@ -5805,9 +5816,12 @@ $("topics-tabs").addEventListener("click", function(e){
   loadTopics();
 });
 document.querySelector('[data-nav="support"]').addEventListener("click", function(){
-  if (!supportLoaded) { supportLoaded = true; loadTopics(); loadSupportSettings(); }
+  if (!supportLoaded) { supportLoaded = true; loadTopics(); loadSupportSettings(); loadSupportTemplates(); }
 });
 $("btn-support").onclick = loadTopics;
+$("btn-topics-search").onclick = loadTopics;
+$("topics-q").addEventListener("keydown", function(e){ if (e.key === "Enter") loadTopics(); });
+$("topics-unread").onchange = loadTopics;
 /* Переписка темы: страницы по 5, сообщения — от старых к новым;
    открывается последняя страница — свежие сообщения сразу. */
 let supPage = 1, supPages = 1;
@@ -5816,9 +5830,10 @@ async function openTopic(page){
   if (!id) { $("sup-msgs").textContent = "Введите tg_id юзера"; return; }
   const q = (page && page > 0) ? ("?page=" + page) : "";
   const r = await api("/support/topics/" + id + q);
-  if (r.status !== 200) { $("sup-msgs").textContent = "Ошибка: " + (r.data.error || r.status); $("sup-pager").innerHTML = ""; $("sup-status").textContent = ""; return; }
+  if (r.status !== 200) { $("sup-msgs").textContent = "Ошибка: " + (r.data.error || r.status); $("sup-pager").innerHTML = ""; $("sup-status").textContent = ""; $("btn-sup-reopen").style.display = "none"; return; }
   supPage = r.data.page || 1; supPages = r.data.pages || 1;
   $("sup-status").textContent = "Статус: " + ((r.data.topic && r.data.topic.status === "closed") ? "закрыта" : "открыта");
+  $("btn-sup-reopen").style.display = (r.data.topic && r.data.topic.status === "closed") ? "" : "none";
   $("sup-msgs").innerHTML = (r.data.messages || []).map(function(m){
     return "<p><b>" + (m.from_admin ? "Админ" : "Юзер") + ":</b> " + esc(m.text) + supMsgMedia(m) + ' <span class="mut">' + fmtDate(m.created_at) + "</span></p>";
   }).join("") || '<div class="empty"><span class="big">💬</span>Сообщений нет</div>';
@@ -5871,6 +5886,62 @@ $("btn-sup-close").onclick = withSpin($("btn-sup-close"), async function(){
   $("sup-msg").textContent = r.status === 200 ? "Обращение закрыто" : ("Ошибка: " + (r.data.error || r.status));
   if (r.status === 200) { loadTopics(); openTopic(); }
 });
+$("btn-sup-reopen").onclick = withSpin($("btn-sup-reopen"), async function(){
+  const id = $("sup-user").value;
+  const r = await api("/support/topics/" + id + "/reopen", {method: "POST", headers: {"X-CSRF-Token": csrf()}, body: JSON.stringify({})});
+  $("sup-msg").textContent = r.status === 200 ? (r.data.reopened ? "Обращение переоткрыто" : "Обращение уже открыто") : ("Ошибка: " + errText(r.data.error || r.status));
+  if (r.status === 200) { toast("Обращение переоткрыто", "ok"); loadTopics(); openTopic(); }
+});
+$("btn-sup-export").onclick = function(){
+  const id = $("sup-user").value;
+  if (!id) { toast("Введите tg_id юзера", "err"); return; }
+  downloadCsv("/support/topics/" + id + "/export");
+};
+/* Шаблоны ответов поддержки: список — в конфиге, правится целиком. */
+let supTemplates = [];
+async function loadSupportTemplates(){
+  let r;
+  try { r = await api("/support/templates"); }
+  catch(e) { return; }
+  if (r.status !== 200) return;
+  supTemplates = r.data.templates || [];
+  renderSupTemplates();
+}
+function renderSupTemplates(){
+  const sel = $("sup-tpl-sel");
+  sel.innerHTML = '<option value="">Шаблон…</option>' + supTemplates.map(function(t, i){
+    return '<option value="' + i + '">' + esc(t.title) + "</option>";
+  }).join("");
+  const list = $("sup-tpl-list");
+  if (!supTemplates.length) { list.innerHTML = '<p class="mut">Шаблонов пока нет — добавьте первый ниже.</p>'; return; }
+  list.innerHTML = supTemplates.map(function(t, i){
+    return '<p><b>' + esc(t.title) + '</b> <span class="mut">' + esc(t.text.length > 120 ? t.text.slice(0, 120) + "…" : t.text) + '</span> <button class="ghost" data-tpl-del="' + i + '">✕ Удалить</button></p>';
+  }).join("");
+  list.querySelectorAll("[data-tpl-del]").forEach(function(b){
+    b.onclick = async function(){ supTemplates.splice(Number(b.dataset.tplDel), 1); await saveSupportTemplates(); };
+  });
+}
+async function saveSupportTemplates(){
+  const r = await api("/support/templates", {method: "POST", headers: {"X-CSRF-Token": csrf()}, body: JSON.stringify({templates: supTemplates})});
+  if (r.status === 200) { supTemplates = r.data.templates || supTemplates; renderSupTemplates(); $("sup-tpl-msg").textContent = "Сохранено"; }
+  else $("sup-tpl-msg").textContent = "Ошибка: " + errText(r.data.error || r.status);
+}
+$("btn-sup-tpl-ins").onclick = function(){
+  const i = $("sup-tpl-sel").value;
+  if (i === "" || !supTemplates[i]) return;
+  const ta = $("sup-text");
+  ta.value = ta.value ? ta.value + "\\n" + supTemplates[i].text : supTemplates[i].text;
+  ta.focus();
+};
+$("btn-sup-tpl-add").onclick = async function(){
+  const title = ($("sup-tpl-title").value || "").trim();
+  const text = ($("sup-tpl-text").value || "").trim();
+  if (!title || !text) { $("sup-tpl-msg").textContent = "Заполните название и текст шаблона"; return; }
+  if (supTemplates.length >= 20) { $("sup-tpl-msg").textContent = "Шаблонов не больше 20"; return; }
+  supTemplates.push({title: title, text: text});
+  $("sup-tpl-title").value = ""; $("sup-tpl-text").value = "";
+  await saveSupportTemplates();
+};
 async function loadSupportSettings(){
   const r = await api("/support/settings");
   if (r.status !== 200) return;
