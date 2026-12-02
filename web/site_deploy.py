@@ -897,6 +897,9 @@ body.tg-fullscreen .tabs { top:96px; }
      '<form id="prof-email-form" style="margin-top:14px">' +
        '<label class="field">Почта<input type="email" id="prof-email" value="' + esc(lg.email || "") +
        '" placeholder="you@example.com" autocomplete="email" required></label>' +
+       (lg.has_password
+         ? '<label class="field">Текущий пароль<input type="password" id="prof-email-cur" autocomplete="current-password"></label>'
+         : "") +
        '<button class="btn btn-main" type="submit">Сохранить почту</button></form>' +
      '<form id="prof-pass-form" style="margin-top:14px">' +
        (lg.has_password
@@ -1553,12 +1556,20 @@ body.tg-fullscreen .tabs { top:96px; }
      pef.addEventListener("submit", function (e) {
        e.preventDefault();
        var v = document.getElementById("prof-email").value.trim();
+       var cur = document.getElementById("prof-email-cur");
        var note = document.getElementById("prof-note");
        if (!v) { note.textContent = "Введите почту."; return; }
        note.textContent = "Сохраняем…";
-       api("/api/profile/email", {method: "POST", body: JSON.stringify({email: v})})
+       api("/api/profile/email", {method: "POST", body: JSON.stringify({email: v, current: cur ? cur.value : ""})})
          .then(function (r) {
            if (r.status === 200) { note.textContent = "Почта сохранена."; toast("Почта сохранена"); load(true); return; }
+           if (r.data && r.data.error === "maintenance") { load(true); return; }
+           if (r.data && r.data.error === "bad_current") {
+             note.textContent = "Неверный текущий пароль."; return;
+           }
+           if (r.data && r.data.error === "too_many") {
+             note.textContent = "Слишком много неверных попыток. Подождите 15 минут."; return;
+           }
            if (r.data && r.data.error === "email_taken") {
              note.textContent = "Эта почта уже привязана к другому человеку."; return;
            }
@@ -1583,8 +1594,12 @@ body.tg-fullscreen .tabs { top:96px; }
            body: JSON.stringify({current: cur ? cur.value : "", password: nw})})
          .then(function (r) {
            if (r.status === 200) { note.textContent = "Пароль сохранён."; toast("Пароль сохранён"); load(true); return; }
+           if (r.data && r.data.error === "maintenance") { load(true); return; }
            if (r.data && r.data.error === "bad_current") {
              note.textContent = "Неверный текущий пароль."; return;
+           }
+           if (r.data && r.data.error === "too_many") {
+             note.textContent = "Слишком много неверных попыток. Подождите 15 минут."; return;
            }
            if (r.data && r.data.error === "bad_password") {
              note.textContent = "Пароль — от 8 символов."; return;

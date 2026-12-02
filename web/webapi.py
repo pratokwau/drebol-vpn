@@ -1009,10 +1009,14 @@ def build_app():
         return web.json_response({"token": token, "days": SESSION_DAYS})
 
     async def session_user(request):
-        """tg_id по токену сессии — или None, если сессии нет."""
+        """tg_id по токену сессии — или None, если сессии нет.
+        Токен — только из заголовка Authorization: из ?token= он
+        утекает в access-лог, историю и Referer. Фронт кабинета
+        всегда шлёт заголовок (api() в site_deploy.py); та же
+        доктрина, что у админки (admin_api.py: токен никогда
+        не принимается из ?token=)."""
         from core.database import web_session_user
-        token = (request.headers.get("Authorization", "").replace("Bearer ", "").strip()
-                 or request.query.get("token", ""))
+        token = request.headers.get("Authorization", "").replace("Bearer ", "").strip()
         return await web_session_user(token)
 
     async def me(request):
@@ -1137,10 +1141,15 @@ def build_app():
         key = "forgot:" + email
         if _pw_locked(key):
             return web.json_response({"error": "too_many"}, status=429)
-        _pw_fail_hit(key)
         ip = request.headers.get("X-Forwarded-For", "").split(",")[0].strip() \
             or (request.remote or "?")
         if not await _turnstile_ok(str(body.get("captcha") or ""), ip):
+            # Удар по счётчику — только за проваленную капчу, как у
+            # входа по паролю (удар только за неверный пароль после
+            # капчи). Успешные запросы кода счётчик не трогают: иначе
+            # зная только почту жертвы, 5 голых POST без капчи запирали
+            # бы ей восстановление пароля на 15 минут — и так по кругу.
+            _pw_fail_hit(key)
             return web.json_response({"error": "captcha"}, status=403)
         row = await get_user_by_login_email(email)
         if row and _bot is not None:
@@ -1198,8 +1207,10 @@ def build_app():
         return web.json_response({"ok": True})
 
     async def profile_email(request):
-        """Сменить почту для входа. Сессия уже доказывает, кто ты:
-        через Telegram или по паролю."""
+        """Сменить почту для входа. Если пароль уже есть — нужен текущий:
+        одна украденная сессия без пароля почту не уведёт. Чужие сессии
+        после смены закрываются, своя остаётся; владелец узнаёт об
+        этом в Telegram."""
         tg_id = await session_user(request)
         if not tg_id:
             return web.json_response({"error": "no_session"}, status=401)
@@ -1210,17 +1221,54 @@ def build_app():
         email = _valid_email(body.get("email"))
         if not email:
             return web.json_response({"error": "bad_email"}, status=400)
-        from core.database import get_user_by_login_email, set_login_email
+        from core.database import (get_login_info, get_password_hash,
+                                   get_user_by_login_email, set_login_email,
+                                   web_sessions_drop_user)
+        _, has_password = await get_login_info(tg_id)
+        if has_password:
+            # Текущий пароль — как у смены пароля: тот же лок
+            # 5 неверных за 15 минут (ключ — по tg_id, человек
+            # уже аутентифицирован сессией).
+            key = f"profile_email:{tg_id}"
+            if _pw_locked(key):
+                return web.json_response({"error": "too_many"}, status=429)
+            stored = await get_password_hash(tg_id)
+            if not stored or not check_secret(str(body.get("current") or ""),
+                                              stored):
+                _pw_fail_hit(key)
+                return web.json_response({"error": "bad_current"}, status=401)
+            _pw_fail_clear(key)
         other = await get_user_by_login_email(email)
         if other and other[0] != tg_id:
             return web.json_response({"error": "email_taken"}, status=409)
         if not await set_login_email(tg_id, email):
             return web.json_response({"error": "email_taken"}, status=409)
+        token = request.headers.get("Authorization", "").replace("Bearer ", "").strip()
+        await web_sessions_drop_user(tg_id, keep_token=token)
+        if _bot is not None:
+            try:
+                await _bot.send_message(
+                    chat_id=tg_id,
+                    text=f"📧 <b>Почта для входа в кабинет Drebol VPN изменена</b>\n\n"
+                         f"Новая почта: {html.escape(email)}\n\n"
+                         "Если это были не вы — верните свою почту "
+                         "в кабинете и проверьте пароль.",
+                    parse_mode="HTML")
+            except Exception as ex:
+                logging.error("кабинет: не удалось отправить уведомление "
+                              "о смене почты: %s", ex)
+        try:
+            from core.database import log_activity
+            await log_activity(tg_id, "ev:cabinet_email_changed",
+                               "почта для входа в кабинет изменена")
+        except Exception:
+            pass
         return web.json_response({"ok": True, "email": email})
 
     async def profile_password(request):
         """Задать или сменить пароль. Если пароль уже есть — нужен текущий.
-        Чужие сессии после смены закрываются, своя остаётся."""
+        Чужие сессии после смены закрываются, своя остаётся. Владелец
+        узнаёт о смене в Telegram."""
         tg_id = await session_user(request)
         if not tg_id:
             return web.json_response({"error": "no_session"}, status=401)
@@ -1236,12 +1284,37 @@ def build_app():
                                    set_password_hash, web_sessions_drop_user)
         _, has_password = await get_login_info(tg_id)
         if has_password:
+            # Перебор текущего пароля — под тем же локом, что вход
+            # и сброс: 5 неверных за 15 минут. Без лимита угнанная
+            # сессия подбирала бы текущий пароль бесконечно.
+            key = f"profile_pw:{tg_id}"
+            if _pw_locked(key):
+                return web.json_response({"error": "too_many"}, status=429)
             stored = await get_password_hash(tg_id)
             if not stored or not check_secret(current, stored):
+                _pw_fail_hit(key)
                 return web.json_response({"error": "bad_current"}, status=401)
+            _pw_fail_clear(key)
         await set_password_hash(tg_id, hash_secret(password))
         token = request.headers.get("Authorization", "").replace("Bearer ", "").strip()
         await web_sessions_drop_user(tg_id, keep_token=token)
+        if _bot is not None:
+            try:
+                await _bot.send_message(
+                    chat_id=tg_id,
+                    text="🔑 <b>Пароль для входа в кабинет Drebol VPN изменён</b>\n\n"
+                         "Если это были не вы — восстановите пароль через "
+                         "«Забыли пароль» на странице входа.",
+                    parse_mode="HTML")
+            except Exception as ex:
+                logging.error("кабинет: не удалось отправить уведомление "
+                              "о смене пароля: %s", ex)
+        try:
+            from core.database import log_activity
+            await log_activity(tg_id, "ev:cabinet_password_changed",
+                               "пароль для входа в кабинет изменён")
+        except Exception:
+            pass
         return web.json_response({"ok": True})
 
     async def device_delete(request):
