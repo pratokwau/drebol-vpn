@@ -5,6 +5,12 @@
  "current": [],
  "last_runs": [
   {
+   "result": "⚠️ код не изменён: свежий клон main помечен execution-risk, правка двух строк ждёт слова пользователя; спецификация + ревью готовы (блокирующих нет), отчёт team/finland-targets-removal.md; пункт остаётся в бэклоге",
+   "role": "Разработчик + Ревьюер",
+   "task": "Удаление мёртвой цели «Финляндия» helsinki.tembadr.tech из TARGETS (services/cheburcheck.py, services/globalping.py)",
+   "when": "2026-12-02 08:05"
+  },
+  {
    "result": "✅ готово, код в рабочей копии team-build-support-history (6 файлов, +427/−9, py_compile 6/6, unit 16/16 + 7/7); ревью: блокирующих и MAJOR нет, 5 MINOR исправлены; живые проверки — после деплоя; ПУШ КОДА И ДЕПЛОЙ — НА РЕШЕНИЕ ПОЛЬЗОВАТЕЛЯ; отчёт team/support-history-plan.md",
    "role": "Архитектор + Разработчик + Ревьюер",
    "task": "Запись истории поддержки из бота поддержки (support_bot.py → support_messages)",
@@ -66,5 +72,5 @@
   }
  ],
  "paused": false,
- "updated_at": "2026-12-02T04:25:00+03:00"
+ "updated_at": "2026-12-02T08:05:00+03:00"
 }
