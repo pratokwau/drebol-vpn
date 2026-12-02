@@ -948,11 +948,24 @@ def build_app():
         except Exception:
             logging.exception("виджет: продажи за сегодня недоступны")
         # Онлайн — той же функцией, что раздел «Кто онлайн» в админке.
+        # get_online_emails() строится на all_users(), который при
+        # отказе панели возвращает [] — ok True с пустым списком, и
+        # виджет врал бы «онлайн: 0». Пустоту проверяем пробой того же
+        # запроса, что первым делает all_users(); недоступная панель —
+        # online None, а не 0. Импорт remnawave — локальный: webapi не
+        # импортирует admin_api (циклическая зависимость).
         online = None
         try:
             on = await get_online_emails()
             if on.get("ok"):
-                online = len(on.get("emails") or [])
+                emails = on.get("emails") or []
+                if emails:
+                    online = len(emails)
+                else:
+                    from services import remnawave as _rw
+                    probe = await _rw.users_page(0, 1)
+                    if isinstance(probe, dict) and probe.get("ok"):
+                        online = 0
         except Exception:
             logging.exception("виджет: онлайн недоступен")
         # Своя подписка владельца (ADMIN_ID) — только срок, без ключей.

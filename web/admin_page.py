@@ -648,6 +648,7 @@ label.chk input{width:auto;margin:0}
         <div class="card"><h2>Панель Remnawave</h2><p class="sub">Профили, инбаунды и хосты — живые данные из панели. Нажми на строку, чтобы открыть профиль или хост в редакторе ниже. Правка инбаундов и хостов — только Mark, с проверкой конфига после сохранения.</p>
           <div class="btnrow"><button id="btn-panel" class="ghost">Обновить списки</button><button id="btn-yandex-res" class="ghost">📦 Ресурсы и ноды</button><button id="btn-yandex-dns" class="ghost">🌐 DNS и ремонт</button><button id="btn-yandex-bill" class="ghost">💰 Биллинг</button><button id="btn-yandex" class="ghost">📄 Страница подписки</button><button id="btn-yandex-wl" class="ghost">📋 Белые списки</button><button id="btn-links-panel" class="ghost">🔗 Основные ссылки</button></div>
           <div id="panel-out"></div>
+          <div id="panel-users-out"></div>
           <h3>Профили</h3>
           <div id="profiles-table"></div>
           <h3>Хосты</h3>
@@ -4347,6 +4348,10 @@ async function loadPanel(){
   try { r = await api("/panel"); }
   catch(e) { $("profiles-table").innerHTML = '<p class="err">Ошибка загрузки</p>'; return; }
   if (r.status !== 200) { renderOut("profiles-table", r.data); return; }
+  const pu = r.data.users || {};
+  $("panel-users-out").innerHTML = pu.success === false
+    ? '<p class="err">🔴 Панель недоступна — счётчик клиентов не получен.</p>'
+    : '<p class="mut">Клиентов в панели: <b>' + fmtNum(pu.total || 0) + '</b> (платных ' + fmtNum(pu.paid || 0) + ' · прочих ' + fmtNum(pu.other || 0) + (pu.service ? ' · служебных ' + fmtNum(pu.service) : '') + ')</p>';
   const profiles = r.data.profiles || [];
   if (!profiles.length) { $("profiles-table").innerHTML = r.data.profiles_ok === false ? '<p class="err">Панель недоступна — список профилей не получен. Попробуйте «Обновить списки».</p>' : '<div class="empty">Профилей нет</div>'; }
   else {
@@ -4845,7 +4850,7 @@ async function loadSnapshot(){
   catch(e) { $("nodes-snapshot").innerHTML = '<p class="err">Ошибка загрузки сводки</p>'; return; }
   if (r.status !== 200 || !r.data.ok) { $("nodes-snapshot").innerHTML = '<p class="err">Сводка недоступна</p>'; return; }
   const d = r.data;
-  if (!d.snapshot_ok || !d.items.length) { $("nodes-snapshot").innerHTML = '<p class="mut">Сводка за всё время пока недоступна — счётчики панели пусты.</p>'; return; }
+  if (!d.snapshot_ok || !d.items.length) { $("nodes-snapshot").innerHTML = d.panel_ok === false ? '<p class="err">🔴 Панель недоступна — сводку получить не удалось.</p>' : '<p class="mut">Сводка за всё время пока недоступна — счётчики панели пусты.</p>'; return; }
   let h = "<h3>За всё время</h3><p>Всего по всем клиентам: <b>" + fmtGB(d.total_bytes) + "</b> · клиентов: <b>" + fmtNum(d.users) + "</b></p><p class=\\"mut small\\">Счётчики панели с последнего сброса.</p>";
   h += '<div class="tblwrap"><table><thead><tr><th>#</th><th>Пользователь</th><th>Трафик</th></tr></thead><tbody>';
   d.items.forEach(function(it, i){

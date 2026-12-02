@@ -580,6 +580,33 @@ async def me(request):
                               "account_id": actor["account_id"]})
 
 
+async def _panel_users_alive() -> tuple:
+    """Жива ли панель для списка пользователей.
+
+    services.remnawave.all_users() глотает ошибку панели и возвращает
+    [], поэтому count_panel_clients() не отличает «панель недоступна»
+    от «в панели никого нет» и отдаёт успех с нулями. Проба — тот же
+    запрос, что первым делает all_users(): одна страница пользователей;
+    ok True — панель жива (даже если клиентов 0), иначе недоступна.
+    Ошибка — короткая первая строка, без секретов: наружу она идёт
+    только в админский API.
+    """
+    import logging
+    try:
+        from services import remnawave as rw
+        res = await rw.users_page(0, 1)
+    except Exception as ex:
+        logging.exception("админка: panel users probe: %s", ex)
+        return False, "probe_failed"
+    if isinstance(res, dict) and res.get("ok"):
+        return True, None
+    err = ""
+    if isinstance(res, dict):
+        err = str(res.get("error") or "")
+    err = (err.splitlines() or [""])[0][:120].strip()
+    return False, err or "panel_failed"
+
+
 async def dashboard(request):
     from aiohttp import web
     try:
@@ -593,6 +620,16 @@ async def dashboard(request):
         panel = await count_panel_clients()
     except Exception as ex:
         panel = {"success": False, "error": f"{type(ex).__name__}: {ex}"}
+    # all_users() при отказе панели возвращает [] — count_panel_clients
+    # тогда честно выглядит как «в панели 0 клиентов», и сверка врёт
+    # про расхождение. Ноль проверяем пробой: живая, но пустая панель
+    # ноль и показывает, недоступная — success False, и фронт пишет
+    # «Панель недоступна — сверка не выполнена».
+    if isinstance(panel, dict) and panel.get("success") \
+            and not panel.get("total"):
+        alive, err = await _panel_users_alive()
+        if not alive:
+            panel = {"success": False, "error": err or "panel_failed"}
     # Деньги — нетто, как в сверке с Platega: только оплаченные счета,
     # частичные возвраты вычтены, полные возвраты не считаются.
     money = await payments_summary()

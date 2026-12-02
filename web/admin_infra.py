@@ -164,6 +164,17 @@ async def panel_view(request):
     except Exception as ex:
         logging.error("админка: count_panel_clients: %s", ex)
         users = {"success": False, "error": "panel_failed"}
+    # Тот же ноль-обман, что в дашборде: all_users() при отказе панели
+    # возвращает [] — count_panel_clients отдаёт успех с total 0.
+    # Ноль проверяем пробой, иначе раздел врёт «0 клиентов».
+    # Импорт ленивый: топ-левел импорт роняет старые тесты, у которых
+    # нет этого имени в стабе web.admin_api (прецедент прохода 106).
+    if isinstance(users, dict) and users.get("success") \
+            and not users.get("total"):
+        from web.admin_api import _panel_users_alive
+        alive, err = await _panel_users_alive()
+        if not alive:
+            users = {"success": False, "error": err or "panel_failed"}
     return web.json_response({
         "nodes": nodes_res.get("data") if nodes_res.get("ok") else [],
         "nodes_ok": bool(nodes_res.get("ok")),
@@ -395,9 +406,19 @@ async def usage_snapshot(request):
     top = sorted(clients.items(),
                  key=lambda kv: kv[1][0] + kv[1][1], reverse=True)[:10]
     labels = await _usage_labels([e for e, _ in top])
+    # get_traffic_snapshot() тоже строится на all_users(): при отказе
+    # панели clients пуст, и snapshot_ok False уже честно не показывает
+    # ноль — но фронт не различает «панель недоступна» и «счётчики
+    # пусты». Пустоту проверяем пробой и отдаём panel_ok для текста.
+    # Импорт ленивый — см. panel_view (прецедент прохода 106).
+    panel_ok = True
+    if not clients:
+        from web.admin_api import _panel_users_alive
+        panel_ok, _err = await _panel_users_alive()
     return web.json_response({
         "ok": True,
         "snapshot_ok": bool((snap or {}).get("ok")) and bool(clients),
+        "panel_ok": panel_ok,
         "total_bytes": total, "users": len(clients),
         "items": [{"username": e, "bytes": up + down, "label": labels[e]}
                   for e, (up, down) in top],
@@ -2732,6 +2753,21 @@ async def online_get(request):
         online = {"ok": False, "emails": []}
     if not isinstance(last, dict):
         last = {"ok": False, "last": {}}
+    # get_online_emails()/get_last_online() строятся на all_users(),
+    # который при отказе панели возвращает [] — оба ok True с пустыми
+    # данными, и фронт пишет «Никого» вместо «Панель не ответила».
+    # Пустоту с обеих сторон проверяем пробой: живая, но пустая панель
+    # так и показывается, недоступная — ok False. Если один из вызовов
+    # уже упал сам (ok False) — проба не нужна, ошибка уже есть.
+    # Импорт ленивый — см. panel_view (прецедент прохода 106).
+    if online.get("ok") is not False and last.get("ok") is not False \
+            and not (online.get("emails") or []) \
+            and not (last.get("last") or {}):
+        from web.admin_api import _panel_users_alive
+        alive, _err = await _panel_users_alive()
+        if not alive:
+            online = {"ok": False, "emails": []}
+            last = {"ok": False, "last": {}}
     emails = list(dict.fromkeys(
         (online.get("emails") or []) + list((last.get("last") or {}).keys())))
     by_email = {}
