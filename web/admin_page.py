@@ -1018,6 +1018,10 @@ label.chk input{width:auto;margin:0}
           <h3>Аккаунты</h3>
           <div class="btnrow"><button id="btn-muse-list" class="ghost">Показать аккаунты</button></div>
           <div id="muse-list-out"></div>
+          <h3>Живые сессии админки</h3>
+          <p class="mut">Кто сейчас вошёл в админку: Mark через Telegram и аккаунты Muse. Отозвать можно любую сессию, кроме своей текущей — для выхода есть кнопка «Выйти».</p>
+          <div class="btnrow"><button id="btn-admin-sessions" class="ghost">Показать сессии</button></div>
+          <div id="admin-sessions-out"></div>
         </div>
         <div class="card"><h2>Помощники (только Mark)</h2><p class="sub">Помощники работают только в Telegram-боте, в вебе у них доступа нет.</p>
           <input id="helper-tg" placeholder="TG ID или @username">
@@ -1073,7 +1077,7 @@ function pill(v){
 }
 // Коды ошибок API — человеческими словами; готовые фразы проходят как есть,
 // неизвестный код показывается с пометкой, чтобы можно было найти в логах.
-const ERR_RU = {action_failed: "Действие не выполнено", already_gone: "Уже удалено", already_has_sub: "Подписка уже есть",
+const ERR_RU = {action_failed: "Действие не выполнено", account_not_found: "Аккаунт не найден", already_disabled: "Аккаунт уже отключён", already_gone: "Уже удалено", already_has_sub: "Подписка уже есть",
   bad_action: "Неизвестное действие", bad_amount: "Некорректная сумма", bad_archive: "Некорректный архив", bad_confirm: "Некорректное подтверждение",
   bad_days: "Некорректное число дней", bad_email: "Некорректная почта", bad_html: "Некорректный HTML", bad_id: "Некорректный идентификатор",
   bad_kind: "Некорректный тип", bad_login: "Неверный логин", bad_origin: "Запрос с чужого источника отклонён", bad_page: "Неверная страница",
@@ -1086,8 +1090,8 @@ const ERR_RU = {action_failed: "Действие не выполнено", alrea
   mark_only: "Доступно только главному администратору", no_bot: "Бот недоступен", no_session: "Сессия истекла — войдите заново",
   no_sub: "Подписки нет", no_tg_id: "Не задан Telegram ID", not_admin: "Нет прав администратора", not_found: "Не найдено",
   panel_failed: "Панель недоступна", password_mismatch: "Пароли не совпадают", presets_not_ready: "Пресеты ещё не готовы",
-  probe_failed: "Проверка не удалась", request_not_found: "Заявка не найдена", send_failed: "Не получилось отправить",
-  server: "Ошибка сервера", service_not_ready: "Сервис ещё не готов", too_large: "Слишком большой объём", too_many: "Слишком много",
+  probe_failed: "Проверка не удалась", request_not_found: "Заявка не найдена", self_session: "Свою текущую сессию отозвать нельзя — используйте кнопку «Выйти»", send_failed: "Не получилось отправить",
+  server: "Ошибка сервера", service_not_ready: "Сервис ещё не готов", session_not_found: "Сессия не найдена — она уже истекла или отозвана", too_large: "Слишком большой объём", too_many: "Слишком много",
   topic_failed: "Не получилось открыть тему", user_not_found: "Пользователь не найден"};
 function errText(e){
   const t = String(e == null ? "" : e);
@@ -1596,24 +1600,65 @@ $("btn-muse-direct").onclick = withSpin($("btn-muse-direct"), async function(){
     $("md-out").textContent = msg;
   }
 });
-$("btn-muse-list").onclick = async function(){
+$("btn-muse-list").onclick = loadMuseAccounts;
+let museListLoaded = false;
+async function loadMuseAccounts(){
   const r = await api("/muse-account");
   if (r.status !== 200) { renderOut("muse-list-out", r.data); return; }
+  museListLoaded = true;
   renderMuseAccounts(r.data.accounts || []);
-};
+}
 /* Список аккаунтов Muse — таблицей вместо сырого JSON: почта, роль,
    создан, последний вход, статус. Паролей/хешей в ответе нет
-   (admin_account_list отдаёт только метаданные). */
+   (admin_account_list отдаёт только метаданные). У включённого
+   аккаунта — кнопка «Отключить»: гасит его сессии, вход невозможен;
+   включить обратно — задать пароль заново через форму выше. */
 function renderMuseAccounts(list){
   const box = $("muse-list-out");
   if (!list.length) { box.innerHTML = "<div class='empty'>Аккаунтов Muse нет</div>"; return; }
   const roleLabel = {mark: "Mark", muse: "Muse"};
-  let h = "<div class='tblwrap'><table><thead><tr><th>Почта</th><th>Роль</th><th>Создан</th><th>Последний вход</th><th>Статус</th></tr></thead><tbody>";
+  let h = "<div class='tblwrap'><table><thead><tr><th>Почта</th><th>Роль</th><th>Создан</th><th>Последний вход</th><th>Статус</th><th></th></tr></thead><tbody>";
   list.forEach(function(a){
-    h += "<tr><td class='mono'>" + esc(a.email || "") + "</td><td>" + esc(roleLabel[a.role] || a.role || "—") + "</td><td class='mono'>" + fmtDate(a.created_at) + "</td><td class='mono'>" + (a.last_login_at ? fmtDate(a.last_login_at) : "—") + "</td><td>" + (a.disabled ? statusPill("disabled", "Выключен") : statusPill("active", "Включён")) + "</td></tr>";
+    const act = a.disabled ? "" : "<button class='ghost' data-muse-disable='" + a.id + "'>Отключить</button>";
+    h += "<tr><td class='mono'>" + esc(a.email || "") + "</td><td>" + esc(roleLabel[a.role] || a.role || "—") + "</td><td class='mono'>" + fmtDate(a.created_at) + "</td><td class='mono'>" + (a.last_login_at ? fmtDate(a.last_login_at) : "—") + "</td><td>" + (a.disabled ? statusPill("disabled", "Выключен") : statusPill("active", "Включён")) + "</td><td><div class='btnrow'>" + act + "</div></td></tr>";
   });
   box.innerHTML = h + "</tbody></table></div>";
+  box.querySelectorAll("[data-muse-disable]").forEach(function(btn){
+    btn.onclick = withSpin(btn, async function(){
+      const r = await postConfirm("/muse-account/" + btn.dataset.museDisable + "/disable", {});
+      if (r.status === 200) { toast("Аккаунт отключён, его сессии завершены", "ok"); loadMuseAccounts(); loadAdminSessions(); }
+      else if (r.status !== 0) toast(errText(r.data && r.data.error), "err");
+    });
+  });
 }
+/* Живые сессии веб-админки — кто вошёл, с какого IP и устройства.
+   Отозвать можно любую, кроме своей текущей (409 self_session). */
+async function loadAdminSessions(){
+  const r = await api("/admin-sessions");
+  if (r.status !== 200) { renderOut("admin-sessions-out", r.data); return; }
+  renderAdminSessions(r.data.sessions || []);
+}
+function renderAdminSessions(list){
+  const box = $("admin-sessions-out");
+  if (!list.length) { box.innerHTML = "<div class='empty'>Живых сессий нет</div>"; return; }
+  let h = "<div class='tblwrap'><table><thead><tr><th>Кто</th><th>IP</th><th>Устройство</th><th>Создана</th><th>Активность</th><th>Истекает</th><th></th></tr></thead><tbody>";
+  list.forEach(function(s){
+    const who = s.who.kind === "mark" ? "Mark (TG " + s.who.tg_id + ")" : esc(s.who.email || "");
+    const cur = s.current ? " <span class='pill info'>это вы</span>" : "";
+    const ua = s.user_agent ? esc(s.user_agent.slice(0, 60)) : "—";
+    const act = s.current ? "" : "<button class='ghost' data-sess-revoke='" + s.id + "'>Отозвать</button>";
+    h += "<tr><td>" + who + cur + "</td><td class='mono'>" + esc(s.ip || "—") + "</td><td class='mono'>" + ua + "</td><td class='mono'>" + fmtDate(s.created_at) + "</td><td class='mono'>" + fmtDate(s.seen_at) + "</td><td class='mono'>" + fmtDate(s.expires_at) + "</td><td><div class='btnrow'>" + act + "</div></td></tr>";
+  });
+  box.innerHTML = h + "</tbody></table></div>";
+  box.querySelectorAll("[data-sess-revoke]").forEach(function(btn){
+    btn.onclick = withSpin(btn, async function(){
+      const r = await postConfirm("/admin-sessions/" + btn.dataset.sessRevoke + "/revoke", {});
+      if (r.status === 200) { toast("Сессия отозвана", "ok"); loadAdminSessions(); }
+      else if (r.status !== 0) toast(errText(r.data && r.data.error), "err");
+    });
+  });
+}
+$("btn-admin-sessions").onclick = loadAdminSessions;
 $("btn-setup").onclick = withSpin($("btn-setup"), async function(){
   const token = new URLSearchParams(location.search).get("token") || "";
   const r = await api("/auth/setup", {method: "POST", headers: {"X-CSRF-Token": csrf()},

@@ -22,6 +22,7 @@ origin, никогда *.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import secrets
 
@@ -870,6 +871,148 @@ async def muse_account_list(request):
          "disabled": bool(r[6])} for r in rows]})
 
 
+async def _live_admin_sessions():
+    """Живые сессии веб-админки (expires_at > now) с почтой аккаунта.
+
+    Локальный запрос через aiosqlite, core не трогается — прецедент
+    обогащения в admin_users.py (проход 7). Токены из таблицы здесь
+    нужны только для хеширования — наружу они не выходят никогда.
+    """
+    import aiosqlite
+    from core.database import DB_PATH
+    async with aiosqlite.connect(DB_PATH) as db:
+        async with db.execute(
+            "SELECT s.token, s.account_id, s.tg_id, s.created_at, "
+            "s.seen_at, s.expires_at, s.ip, s.user_agent, a.email "
+            "FROM admin_sessions s "
+            "LEFT JOIN admin_accounts a ON a.id = s.account_id "
+            "WHERE s.expires_at > CURRENT_TIMESTAMP "
+            "ORDER BY s.seen_at DESC") as cur:
+            return await cur.fetchall()
+
+
+def _session_public_id(token: str) -> str:
+    """Публичный id сессии — sha256 токена. Обратимо не вычислить,
+    а отозвать по нему можно: бэкенд перебирает живые сессии и
+    сравнивает хеши. Сам токен клиенту не возвращается никогда."""
+    return hashlib.sha256((token or "").encode()).hexdigest()
+
+
+def _session_row(row, current_id: str) -> dict:
+    token, account_id, tg_id, created_at, seen_at, expires_at, ip, ua, email = row
+    sid = _session_public_id(token)
+    if int(account_id) == 0:
+        who = {"kind": "mark", "tg_id": tg_id}
+    else:
+        who = {"kind": "muse", "email": email or f"аккаунт #{account_id}"}
+    return {"id": sid, "who": who, "ip": ip or "", "user_agent": ua or "",
+            "created_at": str(created_at), "seen_at": str(seen_at),
+            "expires_at": str(expires_at), "current": sid == current_id}
+
+
+async def admin_sessions_get(request):
+    """Живые сессии веб-админки. Только Mark (как muse_account_list):
+    в списке — IP и user-agent чужих сессий, включая сессии Mark."""
+    from aiohttp import web
+    try:
+        actor = await _require_actor(request)
+    except Exception:
+        return web.json_response({"error": "no_session"}, status=401)
+    if actor["kind"] != "mark":
+        return web.json_response({"error": "mark_only"}, status=403)
+    current_id = _session_public_id(
+        request.cookies.get(SESSION_COOKIE, ""))
+    rows = await _live_admin_sessions()
+    return web.json_response(
+        {"sessions": [_session_row(r, current_id) for r in rows]})
+
+
+async def admin_session_revoke(request):
+    """Отзыв одной живой сессии. Только Mark, двухшаговое подтверждение.
+    Свою текущую сессию отозвать нельзя — иначе Mark выкинет сам себя
+    из админки (выход — кнопка «Выйти», она роняет только свою сессию)."""
+    from aiohttp import web
+    from core.database import admin_session_drop
+    actor, err = await _require_mutation(request)
+    if err is not None:
+        return err
+    if actor["kind"] != "mark":
+        return web.json_response({"error": "mark_only"}, status=403)
+    sid = str(request.match_info.get("sid") or "")
+    if len(sid) != 64 or any(c not in "0123456789abcdef" for c in sid):
+        return web.json_response({"error": "session_not_found"}, status=404)
+    rows = await _live_admin_sessions()
+    target = None
+    for row in rows:
+        if _session_public_id(row[0]) == sid:
+            target = row
+            break
+    if target is None:
+        return web.json_response({"error": "session_not_found"}, status=404)
+    current_id = _session_public_id(
+        request.cookies.get(SESSION_COOKIE, ""))
+    if sid == current_id:
+        return web.json_response({"error": "self_session"}, status=409)
+    body = await _json_body(request)
+    token = body.get("confirm_token") or ""
+    if not token:
+        who = (f"Mark (TG {target[2]})" if int(target[1]) == 0
+               else (target[8] or f"аккаунт #{target[1]}"))
+        summary = (f"Отозвать сессию {who}?\nIP: {target[6] or '—'}\n"
+                   f"Последняя активность: {target[4]}")
+        ctok = issue_confirm(actor, "admin_session_revoke", {"sid": sid},
+                             summary)
+        return confirm_needed_response(ctok, summary)
+    payload = take_confirm(actor, token, "admin_session_revoke")
+    if payload is None or payload.get("sid") != sid:
+        return web.json_response({"error": "bad_confirm"}, status=400)
+    await admin_session_drop(target[0])
+    who = (f"Mark (TG {target[2]})" if int(target[1]) == 0
+           else (target[8] or f"аккаунт #{target[1]}"))
+    await _audit(actor, "session_revoke", f"{who} · {target[6] or '—'}")
+    return web.json_response({"ok": True})
+
+
+async def muse_account_disable(request):
+    """Отключение аккаунта Muse. Только Mark, двухшаговое подтверждение.
+    admin_account_disable ставит disabled=1 и гасит все сессии
+    аккаунта (core/database.py) — вход станет невозможен сразу.
+    Включить обратно — задать пароль заново через /muse-account/direct:
+    admin_account_set_password снимает disabled."""
+    from aiohttp import web
+    from core.database import admin_account_by_id, admin_account_disable
+    actor, err = await _require_mutation(request)
+    if err is not None:
+        return err
+    if actor["kind"] != "mark":
+        return web.json_response({"error": "mark_only"}, status=403)
+    try:
+        account_id = int(request.match_info.get("account_id"))
+    except (TypeError, ValueError):
+        return web.json_response({"error": "bad_id"}, status=400)
+    row = await admin_account_by_id(account_id)
+    if not row:
+        return web.json_response({"error": "account_not_found"}, status=404)
+    if row[6]:
+        return web.json_response({"error": "already_disabled"}, status=409)
+    body = await _json_body(request)
+    token = body.get("confirm_token") or ""
+    if not token:
+        summary = (f"Отключить аккаунт {row[1]}?\nЕго сессии будут "
+                   f"завершены, вход станет невозможен. Включить обратно — "
+                   f"задать пароль заново через форму выше.")
+        ctok = issue_confirm(actor, "muse_account_disable",
+                             {"account_id": account_id}, summary)
+        return confirm_needed_response(ctok, summary)
+    payload = take_confirm(actor, token, "muse_account_disable")
+    if payload is None or payload.get("account_id") != account_id:
+        return web.json_response({"error": "bad_confirm"}, status=400)
+    await admin_account_disable(account_id)
+    await _audit(actor, "muse_account_disable", f"email: {row[1]}")
+    return web.json_response({"ok": True, "account_id": account_id,
+                              "email": row[1]})
+
+
 # ── Приложение ───────────────────────────────────────────────────────────────
 
 def build_admin_app():
@@ -921,6 +1064,10 @@ def build_admin_app():
     app.router.add_post("/muse-account", muse_account_create)
     app.router.add_post("/muse-account/direct", muse_account_create_direct)
     app.router.add_get("/muse-account", muse_account_list)
+    app.router.add_post("/muse-account/{account_id}/disable",
+                        muse_account_disable)
+    app.router.add_get("/admin-sessions", admin_sessions_get)
+    app.router.add_post("/admin-sessions/{sid}/revoke", admin_session_revoke)
     # Фаза 2: юзеры и подписки (web/admin_users.py), финансы и
     # рассылка (web/admin_finance.py); инфраструктура регистрируется
     # в webapi.build_app() из web/admin_infra.py.
