@@ -345,7 +345,7 @@ label.chk input{width:auto;margin:0}
         <div class="card"><h2>Сообщение пользователю</h2><p class="sub">Отправляется от имени бота Drebol VPN: текст, фото или файл. Если у человека есть диалог в поддержке — сообщение уйдёт в его тему в группе, иначе — в основной бот.</p>
           <input id="dm-id" type="number" placeholder="tg_id">
           <textarea id="dm-text" placeholder="текст сообщения"></textarea>
-          <label>Файл (необязательно, до 10 МБ): фото уйдёт картинкой, остальное — документом. Подпись — текст выше.</label>
+          <label>Файл (необязательно, до 10 МБ): фото — картинкой, видео — видео, аудио — аудио, остальное — документом. Подпись — текст выше.</label>
           <input id="dm-file" type="file">
           <div class="btnrow"><button id="btn-dm-file-del" class="ghost">✕ Убрать файл</button><span id="dm-file-msg" class="mut"></span></div>
           <button id="btn-dm">Отправить</button>
@@ -968,7 +968,7 @@ label.chk input{width:auto;margin:0}
           <div id="sup-msgs"></div>
           <div class="btnrow" id="sup-pager"></div>
           <textarea id="sup-text" placeholder="ответ юзеру"></textarea>
-          <label>Файл (необязательно, до 10 МБ): фото уйдёт картинкой, остальное — документом. Подпись — текст выше.</label>
+          <label>Файл (необязательно, до 10 МБ): фото — картинкой, видео — видео, аудио — аудио, остальное — документом. Подпись — текст выше.</label>
           <input id="sup-file" type="file">
           <div class="btnrow"><button id="btn-sup-file-del" class="ghost">✕ Убрать файл</button><span id="sup-file-msg" class="mut"></span></div>
           <label><input id="sup-close" type="checkbox"> закрыть обращение после ответа</label>
@@ -1782,7 +1782,8 @@ async function uploadMediaFile(f, msgEl){
   let r, data = {};
   try { r = await fetch(API + "/media/upload", {method: "POST", credentials: "same-origin", headers: {"X-CSRF-Token": csrf()}, body: fd}); data = await r.json(); } catch(e) { msgEl.textContent = "Ошибка загрузки"; return null; }
   if (r.status !== 200 || !data.file_id) { msgEl.textContent = "Ошибка: " + (data.error || r.status); return null; }
-  msgEl.textContent = (data.file_type === "photo" ? "🖼 Фото загружено" : "📎 Файл загружен") + " (" + (data.file_name || "файл") + ")";
+  const typeLabel = {photo: "🖼 Фото загружено", video: "🎥 Видео загружено", audio: "🎵 Аудио загружено"}[data.file_type] || "📎 Файл загружен";
+  msgEl.textContent = typeLabel + " (" + (data.file_name || "файл") + ")";
   return {file_id: data.file_id, file_type: data.file_type, file_name: data.file_name || ""};
 }
 let dmFile = null;
@@ -5782,12 +5783,15 @@ function renderSupPager(){
   if (prev) prev.onclick = function(){ openTopic(supPage - 1); };
   if (next) next.onclick = function(){ openTopic(supPage + 1); };
 }
-/* Медиа в истории темы: фото — картинкой через /media, файл — ссылкой
-   на скачивание; подпись — текст сообщения как раньше. */
+/* Медиа в истории темы: фото — картинкой через /media, видео и аудио —
+   встроенными плеерами, файл — ссылкой на скачивание; подпись — текст
+   сообщения как раньше. */
 function supMsgMedia(m){
   if (!m.file_id) return "";
   const url = API + "/media/" + encodeURIComponent(m.file_id);
   if (m.file_type === "photo") return '<br><a href="' + url + '" target="_blank"><img src="' + url + '" style="max-width:320px;display:block;margin-top:4px"></a>';
+  if (m.file_type === "video") return '<br><video src="' + url + '" controls preload="metadata" style="max-width:320px;display:block;margin-top:4px"></video>';
+  if (m.file_type === "audio") return '<br><audio src="' + url + '" controls preload="metadata" style="max-width:320px;display:block;margin-top:4px"></audio>';
   const label = m.file_type === "document" ? "📎 Файл" : "📎 Вложение";
   return '<br><a href="' + url + '" target="_blank">' + label + "</a>";
 }

@@ -3432,9 +3432,11 @@ def _support_dm_footer() -> str:
 
 async def _send_media(bot, *, chat_id, file_id, file_type, caption=None,
                       thread_id=None, parse_mode=None):
-    """Фото/документ по file_id (file_id — из POST /media/upload).
+    """Фото/видео/аудио/документ по file_id (file_id — из POST /media/upload).
     Близнец такого же хелпера в admin_users.py (DM) — держим оба,
-    чтобы не тянуть кросс-импорт между модулями админки в тестах."""
+    чтобы не тянуть кросс-импорт между модулями админки в тестах.
+    Подпись — у всех типов, кроме стикера (его здесь нет: webp уходит
+    как фото)."""
     kw = {}
     if thread_id is not None:
         kw["message_thread_id"] = thread_id
@@ -3444,6 +3446,10 @@ async def _send_media(bot, *, chat_id, file_id, file_type, caption=None,
         kw["parse_mode"] = parse_mode
     if file_type == "photo":
         return await bot.send_photo(chat_id=chat_id, photo=file_id, **kw)
+    if file_type == "video":
+        return await bot.send_video(chat_id=chat_id, video=file_id, **kw)
+    if file_type == "audio":
+        return await bot.send_audio(chat_id=chat_id, audio=file_id, **kw)
     return await bot.send_document(chat_id=chat_id, document=file_id, **kw)
 
 
@@ -3551,7 +3557,7 @@ async def support_topic_reply(request):
         if not isinstance(file_id, str) or not file_id.strip():
             return _json_error("bad_file_id")
         file_id = file_id.strip()
-        if file_type not in ("photo", "document"):
+        if file_type not in ("photo", "document", "video", "audio"):
             return _json_error("bad_file_type")
     elif not text:
         return _json_error("bad_request")
@@ -3572,7 +3578,8 @@ async def support_topic_reply(request):
     # юзера в группе поддержки, а бот поддержки копирует его юзеру.
     # Если основного бота нет в группе (отправка в тему падает) — шлём
     # ответ юзеру напрямую в личку основного бота.
-    # Медиа — тем же путём: send_photo/send_document вместо send_message.
+    # Медиа — тем же путём: _send_media (photo/video/audio/document)
+    # вместо send_message.
     if group_id:
         try:
             if is_media:

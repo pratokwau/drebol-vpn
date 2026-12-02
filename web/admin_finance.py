@@ -1423,15 +1423,18 @@ async def _upload_photo(request, audit_action):
     """Загрузка файла: multipart/form-data, поле "photo" или "file".
 
     Фото (image/*) заливается ботом самому себе (ADMIN_ID) через
-    send_photo, прочий файл — через send_document; Telegram отдаёт
-    file_id, который UI потом передаёт в preview/send, DM или ответ
-    в теме. Сам файл нигде не хранится: после получения file_id байты
-    выбрасываются. audit_action — имя действия для журнала
+    send_photo, видео (video/*) — через send_video, аудио (audio/*) —
+    через send_audio, прочий файл — через send_document; Telegram
+    отдаёт file_id, который UI потом передаёт в preview/send, DM или
+    ответ в теме. Сам файл нигде не хранится: после получения file_id
+    байты выбрасываются. audit_action — имя действия для журнала
     (broadcast_photo_upload / channel_photo_upload / media_upload).
     Поле "photo" — как раньше, только image/*; поле "file" — любой тип
-    (картинка из него тоже уходит как фото). Ответ: {ok, file_id,
-    photo_file_id (алиас для фото), file_type: "photo"|"document",
-    file_name, size, width, height}."""
+    (картинка из него тоже уходит как фото, видео — как видео, аудио —
+    как аудио). Ответ: {ok, file_id,
+    photo_file_id (алиас для фото), file_type:
+    "photo"|"document"|"video"|"audio",
+    file_name, size, width, height (размеры — для фото и видео)}."""
     from aiohttp import web
     from config import ADMIN_ID
     actor, err = await _admin._require_mutation(request)
@@ -1456,6 +1459,8 @@ async def _upload_photo(request, audit_action):
     if is_photo_field and not ctype.startswith("image/"):
         return web.json_response({"error": "bad_photo_type"}, status=400)
     is_photo = ctype.startswith("image/")
+    is_video = ctype.startswith("video/")
+    is_audio = ctype.startswith("audio/")
     file_name = (getattr(field, "filename", None) or "").strip() or "файл"
     # Читаем чанками: read_chunk() не упирается в client_max_size
     # сервера (1 МБ по умолчанию), лимит 10 МБ проверяем сами.
@@ -1487,6 +1492,17 @@ async def _upload_photo(request, audit_action):
             file_id = getattr(largest, "file_id", None) if largest else None
             width = getattr(largest, "width", None) if largest else None
             height = getattr(largest, "height", None) if largest else None
+        elif is_video:
+            msg = await bot.send_video(chat_id=ADMIN_ID, video=bytes(data))
+            vid = getattr(msg, "video", None)
+            file_id = getattr(vid, "file_id", None) if vid else None
+            width = getattr(vid, "width", None) if vid else None
+            height = getattr(vid, "height", None) if vid else None
+        elif is_audio:
+            msg = await bot.send_audio(chat_id=ADMIN_ID, audio=bytes(data))
+            aud = getattr(msg, "audio", None)
+            file_id = getattr(aud, "file_id", None) if aud else None
+            width = height = None
         else:
             msg = await bot.send_document(chat_id=ADMIN_ID,
                                           document=bytes(data),
@@ -1502,13 +1518,16 @@ async def _upload_photo(request, audit_action):
                                   "details": "no file_id in reply"}, status=502)
     # В журнал — только размер и первые 8 символов file_id:
     # полный file_id в логах не нужен, а по префиксу файл находится.
-    kind = "photo" if is_photo else "document"
+    kind = ("photo" if is_photo else
+            "video" if is_video else
+            "audio" if is_audio else "document")
     await _admin._audit(actor, audit_action,
                         f"{kind} {len(data)} bytes, file_id {file_id[:8]}…")
     resp = {"ok": True, "file_id": file_id, "file_type": kind,
             "file_name": file_name, "size": len(data)}
     if is_photo:
         resp["photo_file_id"] = file_id
+    if is_photo or is_video:
         resp["width"] = width
         resp["height"] = height
     return web.json_response(resp)

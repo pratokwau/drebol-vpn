@@ -439,9 +439,11 @@ async def user_activity_export(request):
 
 async def _send_media(bot, *, chat_id, file_id, file_type, caption=None,
                       thread_id=None, parse_mode=None):
-    """Фото/документ по file_id (file_id — из POST /media/upload).
+    """Фото/видео/аудио/документ по file_id (file_id — из POST /media/upload).
     Близнец такого же хелпера в admin_infra.py (ответы в теме) — держим
-    оба, чтобы не тянуть кросс-импорт между модулями админки в тестах."""
+    оба, чтобы не тянуть кросс-импорт между модулями админки в тестах.
+    Подпись — у всех типов, кроме стикера (его здесь нет: webp уходит
+    как фото)."""
     kw = {}
     if thread_id is not None:
         kw["message_thread_id"] = thread_id
@@ -451,6 +453,10 @@ async def _send_media(bot, *, chat_id, file_id, file_type, caption=None,
         kw["parse_mode"] = parse_mode
     if file_type == "photo":
         return await bot.send_photo(chat_id=chat_id, photo=file_id, **kw)
+    if file_type == "video":
+        return await bot.send_video(chat_id=chat_id, video=file_id, **kw)
+    if file_type == "audio":
+        return await bot.send_audio(chat_id=chat_id, audio=file_id, **kw)
     return await bot.send_document(chat_id=chat_id, document=file_id, **kw)
 
 
@@ -466,10 +472,11 @@ async def user_dm(request):
       в свежесозданную тему.
     - Группы поддержки нет (темы нет): человеку — в основной бот с шапкой,
       без footer (main_plain).
-    Медиа (file_id из POST /media/upload, file_type photo/document,
-    подпись — text) идёт теми же тремя путями: в тему — сырым, человеку —
-    с подписью + footer как в deliver_admin_message (copy с новой
-    подписью ≤1024, иначе медиа как есть + footer отдельным сообщением).
+    Медиа (file_id из POST /media/upload, file_type
+    photo/document/video/audio, подпись — text) идёт теми же тремя
+    путями: в тему — сырым, человеку — с подписью + footer как в
+    deliver_admin_message (copy с новой подписью ≤1024, иначе медиа
+    как есть + footer отдельным сообщением).
     Отклонение от ТГ (сознательное): send_log — best-effort, как в
     promo_give: падение лог-канала не маскирует успешную доставку ошибкой
     (в deliver_admin_message send_log внутри общего try).
@@ -492,7 +499,7 @@ async def user_dm(request):
         if not isinstance(file_id, str) or not file_id.strip():
             return web.json_response({"error": "bad_file_id"}, status=400)
         file_id = file_id.strip()
-        if file_type not in ("photo", "document"):
+        if file_type not in ("photo", "document", "video", "audio"):
             return web.json_response({"error": "bad_file_type"}, status=400)
     elif not text:
         return web.json_response({"error": "empty_text"}, status=400)
@@ -504,8 +511,9 @@ async def user_dm(request):
     from config import load_config
     from core.admin_dm import _footer, ensure_user_topic
     if is_media:
-        label = ("🖼 фото" if file_type == "photo"
-                 else f"📎 {escape(file_name) or 'файл'}")
+        label = ({"photo": "🖼 фото", "video": "🎥 видео",
+                  "audio": "🎵 аудио"}.get(file_type)
+                 or f"📎 {escape(file_name) or 'файл'}")
         log_preview = label if not text else f"{label}: {escape(text[:100])}"
     else:
         log_preview = escape(text[:100])
