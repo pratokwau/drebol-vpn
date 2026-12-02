@@ -1777,6 +1777,24 @@ async function openUserEditor(tgId, forceProfile){
   if (d.payments_total) h += kvRow("Оплат (успешных)", d.payments_total.count + " на " + fmtMoney(d.payments_total.sum));
   if (d.blacklist) h += kvRow("Чёрный список", esc(d.blacklist.reason || d.blacklist.source || ""));
   h += '</dl>';
+  /* Админская подписка — из as_user, который бэкенд уже возвращает
+     (webapi.profile): юзер только с ней показывал «Подписка: нет».
+     В ТГ профиль админскую подписку не показывает — здесь доводим
+     до ума уже заложенный бэкенд. */
+  const asub = (d.as_user && d.as_user.admin_subscription) || null;
+  if (asub) {
+    let untilTxt = fmtDate(asub.until);
+    const dl = asub.until ? Math.ceil((new Date(asub.until).getTime() - Date.now()) / 86400000) : null;
+    if (dl != null && !isNaN(dl)) untilTxt += dl > 0 ? " (ещё " + dl + " дн.)" : " (истекла)";
+    h += '<h3>🪪 Админская подписка</h3><dl class="kv">';
+    h += kvRow("Срок", untilTxt);
+    h += kvRow("Трафик", esc(asub.traffic_text || ""));
+    h += kvRow("Статус в панели", asub.enabled === true ? "🟢 включена" : asub.enabled === false ? "🔴 выключена" : "⚪ панель не ответила");
+    h += '</dl>';
+    if (asub.url) h += '<div class="sublink"><span class="mut">sub</span><span class="mono">' + esc(asub.url) + '</span><button class="ghost" data-copy="' + esc(asub.url) + '">Копировать</button></div>';
+  } else if (d.as_user_error) {
+    h += '<p class="mut">Карточка «как видит юзер» недоступна: ' + esc(String(d.as_user_error)) + '</p>';
+  }
   if ((d.payments || []).length) {
     h += '<h3>Последние оплаты</h3><div class="tblwrap"><table><thead><tr><th>ID</th><th>Сумма</th><th>Статус</th><th>Дата</th></tr></thead><tbody>';
     d.payments.forEach(function(p){
@@ -1787,12 +1805,22 @@ async function openUserEditor(tgId, forceProfile){
   h += '<h3>📜 Активность</h3><p class="sub">Что человек делал в боте — те же вкладки, что «📜 Его действия» в ТГ. Нажми на строку, чтобы открыть подробности записи.</p><div class="btnrow" id="user-act-tabs" style="flex-wrap:wrap"></div><div id="user-act-out"></div>'
      + '<div class="btnrow" style="margin-top:8px;align-items:center"><button id="btn-user-act-prev" class="ghost">← Назад</button><span class="mut" id="user-act-page-label"></span><button id="btn-user-act-next" class="ghost">Вперёд →</button><button id="btn-user-act-csv" class="ghost">⬇️ CSV</button></div>';
   $("drawer-body").innerHTML = h;
-  $("drawer-foot").innerHTML = '<button class="ghost" id="ed-user-dm">Написать</button><button class="ghost" id="ed-user-gift">Подарить подписку</button><button class="ghost" id="ed-user-promo">🎁 Промокод</button>' + (d.subscription ? '<button class="ghost" id="ed-user-sub">Открыть подписку</button>' : "");
+  $("drawer-foot").innerHTML = '<button class="ghost" id="ed-user-dm">Написать</button><button class="ghost" id="ed-user-gift">Подарить подписку</button><button class="ghost" id="ed-user-promo">🎁 Промокод</button>' + (d.subscription ? '<button class="ghost" id="ed-user-sub">Открыть подписку</button>' : "") + (asub && asub.id ? '<button class="ghost" id="ed-user-asub">🪪 Админская подписка</button>' : "") + '<button class="ghost" id="ed-user-bl">⛔ Чёрный список</button>';
   $("ed-user-dm").onclick = function(){ closeDrawer(); showSection("users"); $("dm-id").value = tgId; $("dm-text").focus(); window.scrollTo(0, 0); };
   $("ed-user-gift").onclick = function(){ closeDrawer(); showSection("users"); $("gift-tg").value = tgId; $("gift-amount").focus(); window.scrollTo(0, 0); };
   $("ed-user-promo").onclick = function(){ closeDrawer(); showSection("promos"); loadGiveMeta(); $("give-target").value = tgId; checkGiveTarget(); $("give-target").focus(); window.scrollTo(0, 0); };
   const sb = $("ed-user-sub");
   if (sb) sb.onclick = function(){ openSubEditor(d.subscription.id); };
+  const ab = $("ed-user-asub");
+  if (ab) ab.onclick = function(){ openSubEditor(asub.id, "admin"); };
+  /* Кнопка ЧС — для всех, как bl_view в ТГ (handle_user_profile):
+     карточка записи сама показывает статус и действия. */
+  $("ed-user-bl").onclick = function(){ openBlEntry(tgId); };
+  $("drawer-body").querySelectorAll("[data-copy]").forEach(function(b){
+    b.onclick = function(){
+      if (navigator.clipboard) navigator.clipboard.writeText(b.dataset.copy).then(function(){ toast("Ссылка скопирована", "ok"); });
+    };
+  });
   loadUserActivity(tgId, "all", 1);
 }
 /* Активность одного пользователя — вкладки как USER_TABS в ТГ

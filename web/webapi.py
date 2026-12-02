@@ -445,6 +445,7 @@ async def profile(tg_id: int) -> dict:
         except Exception:
             a_enabled = None
         out["admin_subscription"] = {
+            "id": admin_row[0],
             "until": str(admin_row[6] or ""),
             "traffic_text": f"{a_total} ГБ" if a_total > 0 else "безлимит",
             "enabled": a_enabled,
