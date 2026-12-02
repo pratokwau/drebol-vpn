@@ -345,9 +345,11 @@ label.chk input{width:auto;margin:0}
         <div class="card"><h2>Сообщение пользователю</h2><p class="sub">Отправляется от имени бота Drebol VPN: текст, фото или файл. Если у человека есть диалог в поддержке — сообщение уйдёт в его тему в группе, иначе — в основной бот.</p>
           <input id="dm-id" type="number" placeholder="tg_id">
           <textarea id="dm-text" placeholder="текст сообщения"></textarea>
-          <label>Файл (необязательно, до 10 МБ): фото — картинкой, видео — видео, голосовое (.ogg) — голосовым, GIF — анимацией, стикер (.webp 512×512, до 512 КБ) — стикером, остальное — документом. Подпись — текст выше (у кружка и стикера текст уходит отдельным сообщением).</label>
+          <label>Файл (необязательно, до 10 МБ): фото — картинкой, видео — видео, голосовое (.ogg) — голосовым, GIF — анимацией, стикер (.webp 512×512, до 512 КБ) — стикером, остальное — документом. Подпись — текст выше (у кружка и стикера текст уходит отдельным сообщением). Голосовое можно записать кнопкой ниже.</label>
           <input id="dm-file" type="file">
           <div class="btnrow"><button id="btn-dm-file-del" class="ghost">✕ Убрать файл</button><label class="mut"><input id="dm-video-note" type="checkbox"> ⭕ видео как кружок</label><span id="dm-file-msg" class="mut"></span></div>
+          <div class="btnrow"><button id="btn-dm-voice" class="ghost">🎤 Записать голосовое</button><span id="dm-voice-msg" class="mut"></span></div>
+          <audio id="dm-voice-preview" controls class="hidden" style="max-width:320px"></audio>
           <button id="btn-dm">Отправить</button>
           <span id="dm-msg" class="mut"></span>
         </div>
@@ -971,9 +973,11 @@ label.chk input{width:auto;margin:0}
           <div class="btnrow" id="sup-pager"></div>
           <div class="btnrow"><select id="sup-tpl-sel"><option value="">Шаблон…</option></select><button id="btn-sup-tpl-ins" class="ghost">Вставить</button></div>
           <textarea id="sup-text" placeholder="ответ юзеру"></textarea>
-          <label>Файл (необязательно, до 10 МБ): фото — картинкой, видео — видео, голосовое (.ogg) — голосовым, GIF — анимацией, стикер (.webp 512×512, до 512 КБ) — стикером, остальное — документом. Подпись — текст выше (у кружка и стикера текст уходит отдельным сообщением).</label>
+          <label>Файл (необязательно, до 10 МБ): фото — картинкой, видео — видео, голосовое (.ogg) — голосовым, GIF — анимацией, стикер (.webp 512×512, до 512 КБ) — стикером, остальное — документом. Подпись — текст выше (у кружка и стикера текст уходит отдельным сообщением). Голосовое можно записать кнопкой ниже.</label>
           <input id="sup-file" type="file">
           <div class="btnrow"><button id="btn-sup-file-del" class="ghost">✕ Убрать файл</button><label class="mut"><input id="sup-video-note" type="checkbox"> ⭕ видео как кружок</label><span id="sup-file-msg" class="mut"></span></div>
+          <div class="btnrow"><button id="btn-sup-voice" class="ghost">🎤 Записать голосовое</button><span id="sup-voice-msg" class="mut"></span></div>
+          <audio id="sup-voice-preview" controls class="hidden" style="max-width:320px"></audio>
           <label><input id="sup-close" type="checkbox"> закрыть обращение после ответа</label>
           <div class="btnrow"><button id="btn-sup-reply">Ответить</button><button id="btn-sup-close" class="ghost">Закрыть обращение</button><button id="btn-sup-reopen" class="ghost" style="display:none">↩ Переоткрыть</button><button id="btn-sup-export" class="ghost">⬇ Экспорт переписки</button></div>
           <span id="sup-msg" class="mut"></span>
@@ -1873,15 +1877,118 @@ async function uploadMediaFile(f, msgEl, kind){
   msgEl.textContent = typeLabel + " (" + (data.file_name || "файл") + ")";
   return {file_id: data.file_id, file_type: data.file_type, file_name: data.file_name || ""};
 }
+
+/* Запись голосового из браузера (MediaRecorder) — для DM и ответа в теме.
+   Firefox пишет audio/ogg — уходит голосовым напрямую; Chrome/Edge —
+   audio/webm, бэкенд перекладывает его в Ogg Opus (send_voice);
+   Safari пишет audio/mp4 — уйдёт аудиофайлом. Запись — до 10 минут,
+   превью — локальным blob URL, отправка — через тот же uploadMediaFile
+   и тот же dmFile/supFile, что у загрузки файла. */
+const VOICE_MIME_TYPES = ["audio/ogg;codecs=opus", "audio/ogg", "audio/webm;codecs=opus", "audio/webm"];
+const VOICE_MAX_MS = 10 * 60 * 1000;
+function pickVoiceMime(){
+  if (typeof MediaRecorder === "undefined") return null;
+  for (let i = 0; i < VOICE_MIME_TYPES.length; i++) {
+    try { if (MediaRecorder.isTypeSupported(VOICE_MIME_TYPES[i])) return VOICE_MIME_TYPES[i]; } catch(e) {}
+  }
+  return "";
+}
+function fmtVoiceTime(ms){
+  const s = Math.floor(ms / 1000);
+  return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+}
+function makeVoiceRecorder(prefix, setFile){
+  const btn = $("btn-" + prefix + "-voice");
+  const msgEl = $(prefix + "-voice-msg");
+  const preview = $(prefix + "-voice-preview");
+  let rec = null, chunks = [], timer = null, startedAt = 0, stream = null, blobUrl = null, mime = null;
+  function clearPreview(){
+    if (blobUrl) { try { URL.revokeObjectURL(blobUrl); } catch(e) {} blobUrl = null; }
+    preview.removeAttribute("src");
+    preview.classList.add("hidden");
+  }
+  function stopTracks(){
+    if (stream) { stream.getTracks().forEach(function(t){ try { t.stop(); } catch(e) {} }); stream = null; }
+  }
+  function resetBtn(){
+    btn.textContent = "🎤 Записать голосовое";
+    btn.disabled = false;
+  }
+  async function start(){
+    if (rec) return;
+    const m = pickVoiceMime();
+    if (m === null) { msgEl.textContent = "Запись голосовых не поддерживается этим браузером"; return; }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { msgEl.textContent = "Микрофон недоступен — откройте админку по HTTPS"; return; }
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({audio: true});
+    } catch(e) {
+      msgEl.textContent = "Нет доступа к микрофону — разрешите доступ в браузере";
+      return;
+    }
+    mime = m;
+    chunks = [];
+    try {
+      rec = mime ? new MediaRecorder(stream, {mimeType: mime}) : new MediaRecorder(stream);
+    } catch(e) {
+      stopTracks();
+      msgEl.textContent = "Не удалось начать запись";
+      return;
+    }
+    rec.ondataavailable = function(e){ if (e.data && e.data.size) chunks.push(e.data); };
+    rec.onstop = async function(){
+      if (timer) { clearInterval(timer); timer = null; }
+      stopTracks();
+      resetBtn();
+      const blobMime = (rec && rec.mimeType) || mime || "";
+      const blob = new Blob(chunks, {type: blobMime});
+      chunks = [];
+      rec = null;
+      if (!blob.size) { msgEl.textContent = "Пустая запись — попробуйте ещё раз"; return; }
+      const ext = blobMime.indexOf("ogg") >= 0 ? "ogg" : (blobMime.indexOf("webm") >= 0 ? "webm" : "m4a");
+      const file = new File([blob], "voice." + ext, {type: blobMime});
+      clearPreview();
+      blobUrl = URL.createObjectURL(blob);
+      preview.src = blobUrl;
+      preview.classList.remove("hidden");
+      const up = await uploadMediaFile(file, msgEl, null);
+      if (!up) { clearPreview(); return; }
+      setFile(up);
+    };
+    rec.start();
+    startedAt = Date.now();
+    btn.textContent = "⏹ Стоп (0:00)";
+    msgEl.textContent = "Идёт запись…";
+    // Запись заменяет прикреплённый файл: чистим его состояние сразу,
+    // чтобы после стопа в отправку ушло именно голосовое.
+    $(prefix + "-file").value = "";
+    $(prefix + "-video-note").checked = false;
+    $(prefix + "-file-msg").textContent = "";
+    setFile(null);
+    timer = setInterval(function(){
+      const el = Date.now() - startedAt;
+      btn.textContent = "⏹ Стоп (" + fmtVoiceTime(el) + ")";
+      if (el >= VOICE_MAX_MS) stop();
+    }, 500);
+  }
+  function stop(){
+    if (rec && rec.state !== "inactive") { try { rec.stop(); } catch(e) {} }
+  }
+  btn.onclick = function(){ if (rec) stop(); else start(); };
+  if (pickVoiceMime() === null) btn.style.display = "none";
+  return {stop: stop, clearPreview: clearPreview, isRecording: function(){ return !!rec; }};
+}
 let dmFile = null;
+const dmVoice = makeVoiceRecorder("dm", function(f){ dmFile = f; });
 $("dm-file").onchange = async function(){
   const f = $("dm-file").files && $("dm-file").files[0];
   if (!f) return;
+  dmVoice.clearPreview();
   if (!f.type || !f.type.startsWith("video/")) $("dm-video-note").checked = false;
   dmFile = await uploadMediaFile(f, $("dm-file-msg"), $("dm-video-note").checked ? "video_note" : null);
   if (!dmFile) { $("dm-file").value = ""; $("dm-video-note").checked = false; }
 };
 $("btn-dm-file-del").onclick = function(){
+  dmVoice.stop(); dmVoice.clearPreview();
   dmFile = null; $("dm-file").value = ""; $("dm-video-note").checked = false; $("dm-file-msg").textContent = "Файл убран";
 };
 $("btn-dm").onclick = withSpin($("btn-dm"), async function(){
@@ -1892,7 +1999,7 @@ $("btn-dm").onclick = withSpin($("btn-dm"), async function(){
   $("dm-msg").textContent = r.status === 200
     ? (DM_VIA_TEXT[r.data.via] || "Отправлено")
     : ("Ошибка: " + (r.data.error || r.status));
-  if (r.status === 200) { toast("Сообщение отправлено", "ok"); $("dm-text").value = ""; dmFile = null; $("dm-file").value = ""; $("dm-video-note").checked = false; $("dm-file-msg").textContent = ""; }
+  if (r.status === 200) { toast("Сообщение отправлено", "ok"); $("dm-text").value = ""; dmFile = null; $("dm-file").value = ""; $("dm-video-note").checked = false; $("dm-file-msg").textContent = ""; dmVoice.clearPreview(); }
 });
 $("btn-gift").onclick = withSpin($("btn-gift"), async function(){
   const body = {amount: parseInt($("gift-amount").value || "0", 10), period_seconds: parseInt($("gift-seconds").value || "0", 10)};
@@ -5902,14 +6009,17 @@ function supMsgMedia(m){
 }
 $("btn-sup-open").onclick = openTopic;
 let supFile = null;
+const supVoice = makeVoiceRecorder("sup", function(f){ supFile = f; });
 $("sup-file").onchange = async function(){
   const f = $("sup-file").files && $("sup-file").files[0];
   if (!f) return;
+  supVoice.clearPreview();
   if (!f.type || !f.type.startsWith("video/")) $("sup-video-note").checked = false;
   supFile = await uploadMediaFile(f, $("sup-file-msg"), $("sup-video-note").checked ? "video_note" : null);
   if (!supFile) { $("sup-file").value = ""; $("sup-video-note").checked = false; }
 };
 $("btn-sup-file-del").onclick = function(){
+  supVoice.stop(); supVoice.clearPreview();
   supFile = null; $("sup-file").value = ""; $("sup-video-note").checked = false; $("sup-file-msg").textContent = "Файл убран";
 };
 $("btn-sup-reply").onclick = withSpin($("btn-sup-reply"), async function(){
@@ -5919,7 +6029,7 @@ $("btn-sup-reply").onclick = withSpin($("btn-sup-reply"), async function(){
   const r = await api("/support/topics/" + id + "/reply", {method: "POST", headers: {"X-CSRF-Token": csrf()},
     body: JSON.stringify(body)});
   $("sup-msg").textContent = r.status === 200 ? ("Отправлено (" + (r.data.delivered_via || "?") + ")" + (r.data.reopened ? " · обращение переоткрыто" : "")) : ("Ошибка: " + (r.data.error || r.status));
-  if (r.status === 200) { $("sup-text").value = ""; supFile = null; $("sup-file").value = ""; $("sup-video-note").checked = false; $("sup-file-msg").textContent = ""; toast("Ответ отправлен", "ok"); openTopic(); loadTopics(); }
+  if (r.status === 200) { $("sup-text").value = ""; supFile = null; $("sup-file").value = ""; $("sup-video-note").checked = false; $("sup-file-msg").textContent = ""; supVoice.clearPreview(); toast("Ответ отправлен", "ok"); openTopic(); loadTopics(); }
 });
 $("btn-sup-close").onclick = withSpin($("btn-sup-close"), async function(){
   const id = $("sup-user").value;

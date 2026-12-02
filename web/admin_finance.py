@@ -1453,6 +1453,348 @@ def _webp_dimensions(data):
     return None
 
 
+# --- WebM(Opus) -> Ogg(Opus): запись голосового из браузера -------------
+# MediaRecorder в Chrome/Edge пишет только audio/webm, а send_voice
+# принимает только Ogg Opus. На сервере бота нет ffmpeg, поэтому
+# перекладываем контейнер чистым Python: EBML-парсер достаёт Opus-пакеты
+# из WebM, Ogg-упаковщик собирает из них валидный Ogg Opus (OpusHead
+# из CodecPrivate + OpusTags + пакеты с гранулами по TOC). Любая
+# ошибка парсинга -> None, и _upload_photo честно шлёт исходный webm
+# как аудио (send_audio), как было до этого прохода.
+
+_OGG_CRC_TABLE = None
+
+
+def _ogg_crc32(data):
+    """CRC32 для Ogg: полином 0x04C11DB7, MSB-first, init 0."""
+    global _OGG_CRC_TABLE
+    if _OGG_CRC_TABLE is None:
+        table = []
+        for i in range(256):
+            r = i << 24
+            for _ in range(8):
+                if r & 0x80000000:
+                    r = ((r << 1) ^ 0x04C11DB7) & 0xFFFFFFFF
+                else:
+                    r = (r << 1) & 0xFFFFFFFF
+            table.append(r)
+        _OGG_CRC_TABLE = table
+    crc = 0
+    for b in data:
+        crc = ((crc << 8) ^ _OGG_CRC_TABLE[((crc >> 24) ^ b) & 0xFF]) & 0xFFFFFFFF
+    return crc
+
+
+def _ogg_make_page(segments, granule, header_type, serial, seq):
+    """segments: список (bytes, ends_packet, packet_granule)."""
+    head = bytearray()
+    head += b"OggS"
+    head += bytes([0, header_type])
+    head += int(granule).to_bytes(8, "little", signed=True)
+    head += int(serial).to_bytes(4, "little")
+    head += int(seq).to_bytes(4, "little")
+    head += b"\x00\x00\x00\x00"
+    head += bytes([len(segments)])
+    head += bytes(len(s) for s, _, _ in segments)
+    page = bytes(head) + b"".join(s for s, _, _ in segments)
+    crc = _ogg_crc32(page)
+    page = page[:22] + crc.to_bytes(4, "little") + page[26:]
+    return page
+
+
+def _ogg_packets_to_stream(packets, serial=0x4452424F):
+    """packets: [(data, granule, header_type, break_after)] — header_type:
+    0x02 для первого (BOS), 0x04 для последнего (EOS), иначе 0;
+    break_after: после пакета — граница страницы (заголовки Opus
+    живут на отдельных страницах с гранулой 0). Возвращает байты
+    Ogg-потока."""
+    pages = []
+    cur = []  # (bytes, ends_packet, granule)
+    cur_continued = False
+    cur_bos = True
+    seq = 0
+
+    def flush(eos):
+        nonlocal cur, cur_continued, cur_bos, seq
+        if not cur:
+            return
+        gran = -1
+        for _, ends, g in cur:
+            if ends:
+                gran = g
+        htype = ((0x01 if cur_continued else 0)
+                 | (0x02 if cur_bos else 0) | (0x04 if eos else 0))
+        pages.append(_ogg_make_page(cur, gran, htype, serial, seq))
+        seq += 1
+        cur = []
+        cur_continued = False
+        cur_bos = False
+
+    last_i = len(packets) - 1
+    for pi, (data, gran, htype, break_after) in enumerate(packets):
+        raw = [data[i:i + 255] for i in range(0, len(data), 255)] or [b""]
+        if len(data) % 255 == 0:
+            raw.append(b"")
+        for si, seg in enumerate(raw):
+            if len(cur) >= 255:
+                flush(eos=False)
+                cur_continued = True
+            cur.append((seg, si == len(raw) - 1, gran))
+        if break_after:
+            flush(eos=False)
+        if pi == last_i:
+            flush(eos=True)
+    return b"".join(pages)
+
+
+# Длительность кадра Opus в мс по config (старшие 5 бит TOC), RFC 7845.
+_OPUS_FRAME_MS = (10, 20, 40, 60, 10, 20, 40, 60, 10, 20, 40, 60,
+                  10, 20, 10, 20, 2.5, 5, 10, 20, 2.5, 5, 10, 20,
+                  2.5, 5, 10, 20, 2.5, 5, 10, 20)
+
+
+def _opus_packet_samples(pkt):
+    """Число сэмплов 48 кГц в одном Opus-пакете по TOC."""
+    if not pkt:
+        return 0
+    toc = pkt[0]
+    config = toc >> 3
+    code = (toc >> 1) & 0x3
+    if code == 0:
+        frames = 1
+    elif code in (1, 2):
+        frames = 2
+    else:
+        frames = pkt[1] if len(pkt) > 1 else 0
+    return int(frames * _OPUS_FRAME_MS[config] * 48)
+
+
+def _ebml_read_id(d, pos):
+    b0 = d[pos]
+    if b0 & 0x80:
+        ln = 1
+    elif b0 & 0x40:
+        ln = 2
+    elif b0 & 0x20:
+        ln = 3
+    elif b0 & 0x10:
+        ln = 4
+    else:
+        raise ValueError("bad ebml id")
+    return int.from_bytes(d[pos:pos + ln], "big"), ln
+
+
+def _ebml_read_size(d, pos):
+    b0 = d[pos]
+    if b0 & 0x80:
+        ln, mask = 1, 0x7F
+    elif b0 & 0x40:
+        ln, mask = 2, 0x3F
+    elif b0 & 0x20:
+        ln, mask = 3, 0x1F
+    elif b0 & 0x10:
+        ln, mask = 4, 0x0F
+    elif b0 & 0x08:
+        ln, mask = 5, 0x07
+    elif b0 & 0x04:
+        ln, mask = 6, 0x03
+    elif b0 & 0x02:
+        ln, mask = 7, 0x01
+    elif b0 & 0x01:
+        ln, mask = 8, 0x00
+    else:
+        raise ValueError("bad ebml size")
+    val = b0 & mask
+    for i in range(1, ln):
+        val = (val << 8) | d[pos + i]
+    if val == (1 << (7 * ln)) - 1:
+        return None, ln  # неизвестный размер — до конца родителя
+    return val, ln
+
+
+def _ebml_children(d, pos, end):
+    """Итератор (id, payload_start, payload_end) по детям элемента."""
+    while pos < end:
+        eid, iln = _ebml_read_id(d, pos)
+        size, sln = _ebml_read_size(d, pos + iln)
+        start = pos + iln + sln
+        if size is None:
+            size = end - start
+        if start + size > end:
+            raise ValueError("ebml element overruns parent")
+        yield eid, start, start + size
+        pos = start + size
+
+
+def _ebml_uint(d, start, end):
+    if end - start > 8:
+        raise ValueError("uint too long")
+    return int.from_bytes(d[start:end], "big")
+
+
+def _ebml_signed_vint(d, pos):
+    """EBML signed vint: возвращает (value, length)."""
+    b0 = d[pos]
+    if b0 & 0x80:
+        ln, mask = 1, 0x7F
+    elif b0 & 0x40:
+        ln, mask = 2, 0x3F
+    elif b0 & 0x20:
+        ln, mask = 3, 0x1F
+    elif b0 & 0x10:
+        ln, mask = 4, 0x0F
+    elif b0 & 0x08:
+        ln, mask = 5, 0x07
+    elif b0 & 0x04:
+        ln, mask = 6, 0x03
+    elif b0 & 0x02:
+        ln, mask = 7, 0x01
+    else:
+        raise ValueError("bad signed vint")
+    val = b0 & mask
+    for i in range(1, ln):
+        val = (val << 8) | d[pos + i]
+    return val - ((1 << (7 * ln - 1)) - 1), ln
+
+
+def _ebml_unsigned_vint(d, pos):
+    val, ln = _ebml_read_size(d, pos)
+    if val is None:
+        raise ValueError("unknown-size vint")
+    return val, ln
+
+
+def _block_frames(block):
+    """Разбирает SimpleBlock/Block: (track_number, [frame, ...]).
+    Поддерживаются все типы лейсинга EBML (нет/Xiph/фикс/EBML)."""
+    track, tln = _ebml_unsigned_vint(block, 0)
+    pos = tln + 2  # int16 timecode пропускаем
+    if pos >= len(block):
+        raise ValueError("short block")
+    flags = block[pos]
+    pos += 1
+    lace = (flags >> 1) & 0x3
+    if lace == 0:
+        return track, [block[pos:]]
+    if pos >= len(block):
+        raise ValueError("short lace header")
+    count = block[pos] + 1
+    pos += 1
+    if lace == 1:  # Xiph: размеры — серии байтов 255
+        sizes = []
+        for _ in range(count - 1):
+            size = 0
+            while True:
+                if pos >= len(block):
+                    raise ValueError("short xiph lace")
+                b = block[pos]
+                pos += 1
+                size += b
+                if b < 255:
+                    break
+            sizes.append(size)
+        sizes.append(len(block) - pos - sum(sizes))
+    elif lace == 2:  # фиксированный размер
+        rest = len(block) - pos
+        if rest % count:
+            raise ValueError("bad fixed lace")
+        each = rest // count
+        sizes = [each] * count
+    else:  # EBML: первый — unsigned vint, остальные — signed deltas
+        first, fln = _ebml_unsigned_vint(block, pos)
+        pos += fln
+        sizes = [first]
+        prev = first
+        for _ in range(count - 2):
+            delta, dln = _ebml_signed_vint(block, pos)
+            pos += dln
+            prev = prev + delta
+            sizes.append(prev)
+        sizes.append(len(block) - pos - sum(sizes))
+    frames = []
+    for size in sizes:
+        if size < 0 or pos + size > len(block):
+            raise ValueError("bad lace size")
+        frames.append(block[pos:pos + size])
+        pos += size
+    return track, frames
+
+
+def _webm_opus_to_ogg(data):
+    """WebM с одним Opus-треком -> байты Ogg Opus (для send_voice).
+    Не WebM / нет Opus-трека / битая структура -> None.
+    Чистый Python, без внешних зависимостей: EBML-парсер +
+    упаковка Ogg-страниц (OpusHead из CodecPrivate, OpusTags,
+    гранулы по TOC пакетов)."""
+    try:
+        if not data or len(data) < 4 or data[:4] != b"\x1a\x45\xdf\xa3":
+            return None
+        # Верхний уровень: EBML-заголовок, затем Segment.
+        seg_start = seg_end = None
+        for eid, start, end in _ebml_children(data, 0, len(data)):
+            if eid == 0x18538067:  # Segment
+                seg_start, seg_end = start, end
+                break
+        if seg_start is None:
+            return None
+        opus_track = None
+        opus_head = None
+        packets = []
+        for eid, start, end in _ebml_children(data, seg_start, seg_end):
+            if eid == 0x1654AE6B:  # Tracks
+                for teid, tstart, tend in _ebml_children(data, start, end):
+                    if teid != 0xAE:  # TrackEntry
+                        continue
+                    tnum = None
+                    codec = None
+                    priv = None
+                    for ceid, cstart, cend in _ebml_children(data, tstart, tend):
+                        if ceid == 0xD7:
+                            tnum = _ebml_uint(data, cstart, cend)
+                        elif ceid == 0x86:
+                            codec = bytes(data[cstart:cend])
+                        elif ceid == 0x63A2:
+                            priv = bytes(data[cstart:cend])
+                    if codec == b"A_OPUS" and tnum is not None and priv:
+                        opus_track = tnum
+                        opus_head = priv
+                        break
+            elif eid == 0x1F43B675:  # Cluster
+                if opus_track is None:
+                    continue  # треки ещё не встретились — кластеры позже
+                for ceid, cstart, cend in _ebml_children(data, start, end):
+                    blocks = []
+                    if ceid == 0xA3:  # SimpleBlock
+                        blocks.append(bytes(data[cstart:cend]))
+                    elif ceid == 0xA0:  # BlockGroup
+                        for beid, bstart, bend in _ebml_children(data, cstart, cend):
+                            if beid == 0xA1:  # Block
+                                blocks.append(bytes(data[bstart:bend]))
+                    for block in blocks:
+                        track, frames = _block_frames(block)
+                        if track == opus_track:
+                            packets.extend(f for f in frames if f)
+        if opus_track is None or not opus_head:
+            return None
+        if len(opus_head) < 19 or opus_head[:8] != b"OpusHead":
+            return None
+        if not packets:
+            return None
+        pre_skip = int.from_bytes(opus_head[10:12], "little")
+        vendor = b"Drebol"
+        tags = (b"OpusTags" + len(vendor).to_bytes(4, "little") + vendor
+                + (0).to_bytes(4, "little"))
+        ogg_packets = [(opus_head, 0, 0x02, True), (tags, 0, 0x00, True)]
+        total = 0
+        for pkt in packets:
+            total += _opus_packet_samples(pkt)
+            ogg_packets.append((pkt, max(0, total - pre_skip), 0x00, False))
+        return _ogg_packets_to_stream(ogg_packets)
+    except Exception:
+        return None
+
+
+
 async def _upload_photo(request, audit_action):
     """Загрузка файла: multipart/form-data, поле "photo" или "file".
 
@@ -1467,7 +1809,9 @@ async def _upload_photo(request, audit_action):
     (картинка из него тоже уходит как фото, видео — как видео, аудио —
     как аудио; плюс особые типы для DM/ответов в теме: GIF —
     send_animation, webp — send_sticker, ogg/opus — send_voice,
-    видео с kind=video_note — send_video_note). Поле kind — текстовое,
+    webm(Opus) из браузера — ремукс в Ogg и тоже send_voice (не
+    распарсился — как аудио/видео), видео с kind=video_note —
+    send_video_note). Поле kind — текстовое,
     только "video"/"video_note", шлётся до файла, на не-видео
     игнорируется. Ответ: {ok, file_id,
     photo_file_id (алиас для фото), file_type:
@@ -1519,6 +1863,12 @@ async def _upload_photo(request, audit_action):
     is_voice = ((not is_photo_field)
                 and (ctype in ("audio/ogg", "application/ogg", "audio/opus")
                      or _lname.endswith((".ogg", ".oga", ".opus"))))
+    # Запись голосового из браузера: Chrome/Edge пишут MediaRecorder
+    # только в audio/webm — такой файл перекладываем в Ogg Opus ниже,
+    # чтобы он ушёл голосовым пузырём (send_voice), а не аудиофайлом.
+    is_webm_voice = ((not is_photo_field)
+                     and ctype in ("audio/webm", "video/webm")
+                     and _lname.endswith(".webm"))
     is_video_note = ((not is_photo_field) and is_video
                    and video_kind == "video_note")
     # Читаем чанками: read_chunk() не упирается в client_max_size
@@ -1540,6 +1890,15 @@ async def _upload_photo(request, audit_action):
         return web.json_response(
             {"error": "no_photo" if is_photo_field else "no_file"},
             status=400)
+    if is_webm_voice:
+        # WebM(Opus) из браузера -> Ogg Opus для send_voice. Не
+        # распарсился (не Opus, битый файл) — падаем на старые ветки:
+        # видео-webm уйдёт send_video, аудио-webm — send_audio.
+        ogg = _webm_opus_to_ogg(bytes(data))
+        if ogg is not None:
+            data = bytearray(ogg)
+            is_voice = True
+            is_webm_voice = False
     if is_sticker:
         # Стикер — только webp ≤512 КБ, одна сторона ровно 512 px:
         # Bot API такое отклонит, а так — понятная ошибка сразу.
