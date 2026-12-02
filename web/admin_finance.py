@@ -1544,12 +1544,18 @@ async def broadcast_upload(request):
 
 
 async def broadcast_preview(request):
-    """Предпросмотр: отрендеренный текст + число получателей.
-    Ничего не отправляет."""
+    """Предпросмотр: отрендеренный текст + число получателей и, если
+    актёр — Mark, живая доставка того же сообщения ему в Telegram
+    той же логикой одного получателя, что do_broadcast: фото подписью
+    при тексте до 1024 символов, иначе фото отдельно + текст,
+    кнопки — build_markup из тех же кнопок. Ошибка живой доставки
+    не роняет ответ: сухой рендер всё равно возвращается,
+    а preview_error объясняет, что не так (чаще всего — битая
+    HTML-разметка)."""
     from aiohttp import web
     from core.database import get_users_by_segment
-    from handlers.broadcast import SEGMENTS
-    _, err = await _actor_or_401(request)
+    from handlers.broadcast import CAPTION_LIMIT, SEGMENTS, build_markup
+    actor, err = await _actor_or_401(request)
     if err is not None:
         return err
     body = await _body(request)
@@ -1557,15 +1563,40 @@ async def broadcast_preview(request):
     if berr is not None:
         return berr
     recipients = await get_users_by_segment(data["segment"])
-    return web.json_response({
+    out = {
         "text": data["text"], "segment": data["segment"],
         "segment_label": SEGMENTS[data["segment"]],
         "recipients": len(recipients),
         "buttons": data["buttons"],
         "photo": bool(data["photo"]),
         "photo_file_id": data["photo"],
-        "split_photo": bool(data["photo"]) and len(data["text"]) > 1024,
-    })
+        "split_photo": bool(data["photo"]) and len(data["text"]) > CAPTION_LIMIT,
+        "preview_sent": False, "preview_error": None,
+    }
+    if actor["kind"] == "mark" and actor.get("tg_id"):
+        bot = _admin.get_bot()
+        if bot is None:
+            out["preview_error"] = "no_bot"
+        else:
+            try:
+                markup = build_markup(data["buttons"])
+                split = bool(data["photo"]) and len(data["text"]) > CAPTION_LIMIT
+                if data["photo"] and not split:
+                    await bot.send_photo(
+                        chat_id=actor["tg_id"], photo=data["photo"],
+                        caption=data["text"], parse_mode="HTML",
+                        reply_markup=markup)
+                else:
+                    if data["photo"]:
+                        await bot.send_photo(chat_id=actor["tg_id"],
+                                             photo=data["photo"])
+                    await bot.send_message(
+                        chat_id=actor["tg_id"], text=data["text"],
+                        parse_mode="HTML", reply_markup=markup)
+                out["preview_sent"] = True
+            except Exception as ex:
+                out["preview_error"] = str(ex)[:200]
+    return web.json_response(out)
 
 
 async def broadcast_send(request):

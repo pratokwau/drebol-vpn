@@ -533,7 +533,7 @@ label.chk input{width:auto;margin:0}
           <label>Фото (необязательно, до 10 МБ — загрузится в Telegram и прикрепится к рассылке)</label>
           <input id="bc-photo" type="file" accept="image/*">
           <div class="btnrow"><button id="btn-bc-upload" class="ghost">Загрузить фото</button><button id="btn-bc-photo-del" class="ghost">✕ Убрать фото</button><span id="bc-photo-msg" class="mut"></span></div>
-          <div class="btnrow"><button id="btn-bc-preview" class="ghost">Предпросмотр</button><button id="btn-bc-send">Отправить</button></div>
+          <div class="btnrow"><button id="btn-bc-preview" class="ghost">👀 Предпросмотр</button><button id="btn-bc-send">Отправить</button></div>
           <div id="bc-out" class="mut"></div>
         </div>
         <div class="card"><h2>📢 Пост в ТГ-канал</h2><p class="sub">Публикация в канал — как кнопка «Пост в ТГК» в админке бота: текст с подписью, фото и кнопки из меню /start. Сначала предпросмотр, потом публикация с подтверждением.</p>
@@ -1504,7 +1504,7 @@ async function loadSettings(){
     if (k === "sub_link_domain") {
       const cur = s[k] === "key" ? "key" : "sub";
       return "<label>" + esc(SETTINGS_LABELS[k]) + '<select data-k="sub_link_domain">' +
-        '<option value="sub"' + (cur === "sub" ? " selected" : "") + '>sub.drbl.tech (через CDN)</option>' +
+        '<option value="sub"' + (cur === "sub" ? " selected" : "") + '>sub.drbl.tech</option>' +
         '<option value="key"' + (cur === "key" ? " selected" : "") + '>key.drbl.tech (напрямую)</option></select></label>';
     }
     let v = s[k];
@@ -3609,6 +3609,8 @@ function renderBcPreview(d){
     });
   }
   if (d.split_photo) h += '<p class="mut">⚠️ Текст длиннее 1024 символов — фото уйдёт отдельным сообщением перед текстом.</p>';
+  if (d.preview_sent) h += '<p>✅ Живой предпросмотр отправлен вам в Telegram.</p>';
+  else if (d.preview_error) h += '<p>⚠️ Живой предпросмотр не отправлен: ' + esc(d.preview_error) + '</p>';
   return h;
 }
 $("btn-bc-upload").onclick = async function(){
