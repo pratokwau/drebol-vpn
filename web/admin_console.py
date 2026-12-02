@@ -139,10 +139,12 @@ async def _run_quiet(argv: list) -> tuple:
         return -1, ""
 
 
-async def _ensure_keypair(cfg: dict):
-    """Гарантирует ed25519-пару консоли. Возвращает (priv_path, pubkey)
-    или (priv_path, None), если создать/прочитать ключ не удалось.
-    Существующий ключ никогда не перезаписывается."""
+async def _read_keypair(cfg: dict):
+    """Только чтение существующей пары консоли. Возвращает
+    (priv_path, pubkey) или (priv_path, None), если пары нет.
+    Ничего не создаёт и не пишет на диск: публичный из приватного
+    выводится через ssh-keygen -y без записи .pub. Для проб, которые
+    обязаны быть только чтением (console_check)."""
     priv = _key_path(cfg)
     pub_path = priv + ".pub"
     if os.path.exists(pub_path):
@@ -153,6 +155,29 @@ async def _ensure_keypair(cfg: dict):
                 return priv, pub
         except OSError:
             pass
+    if not os.path.exists(priv):
+        return priv, None
+    code, pub = await _run_quiet(["ssh-keygen", "-y", "-f", priv])
+    if code == 0 and pub:
+        return priv, pub + " drebol-console"
+    return priv, None
+
+
+async def _ensure_keypair(cfg: dict):
+    """Гарантирует ed25519-пару консоли. Возвращает (priv_path, pubkey)
+    или (priv_path, None), если создать/прочитать ключ не удалось.
+    Существующий ключ никогда не перезаписывается."""
+    priv, pub = await _read_keypair(cfg)
+    if pub:
+        # Публичный есть на диске — ничего не трогаем; выведен из
+        # приватного — записываем .pub, как раньше.
+        if not os.path.exists(priv + ".pub"):
+            try:
+                with open(priv + ".pub", "w", encoding="utf-8") as fh:
+                    fh.write(pub + "\n")
+            except OSError:
+                pass
+        return priv, pub
     if not os.path.exists(priv):
         parent = os.path.dirname(priv)
         try:
@@ -166,11 +191,12 @@ async def _ensure_keypair(cfg: dict):
              "-C", "drebol-console"])
         if code != 0 or not os.path.exists(priv):
             return priv, None
-    # Приватный есть, публичный потерян — выводим его из приватного.
+    # Приватный есть, публичный потерян — выводим его из приватного
+    # и записываем, чтобы дальше ключ был виден целиком.
     code, pub = await _run_quiet(["ssh-keygen", "-y", "-f", priv])
     if code == 0 and pub:
         try:
-            with open(pub_path, "w", encoding="utf-8") as fh:
+            with open(priv + ".pub", "w", encoding="utf-8") as fh:
                 fh.write(pub + " drebol-console\n")
         except OSError:
             pass
@@ -205,7 +231,9 @@ async def _run_probe(argv: list) -> tuple:
 async def _probe_server(cfg: dict, srv: dict) -> dict:
     """Один сервер: {id, name, target, ok, error}. Локальный — проба
     запуска /bin/true; остальные — тот же ssh и тот же ключ, что в
-    console_ws, только неинтерактивно (BatchMode + `true`)."""
+    console_ws, только неинтерактивно (BatchMode + `true`). Ключ
+    только читается (_read_keypair) — проба его не создаёт, поэтому
+    console_check остаётся только чтением."""
     base = {"id": srv["id"], "name": srv["name"],
             "target": _server_target(srv)}
     if srv["local"]:
@@ -214,7 +242,7 @@ async def _probe_server(cfg: dict, srv: dict) -> dict:
             return {**base, "ok": True, "error": ""}
         return {**base, "ok": False,
                 "error": err or "локальная оболочка недоступна"}
-    priv, pub = await _ensure_keypair(cfg)
+    priv, pub = await _read_keypair(cfg)
     if not pub:
         return {**base, "ok": False, "error": "ключ консоли не создан"}
     argv = ["ssh", "-i", priv,
