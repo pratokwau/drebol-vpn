@@ -658,6 +658,38 @@ async def _latest_pending(tg_id: int, devices: bool) -> tuple | None:
             " ORDER BY id DESC LIMIT 1", (tg_id,)) as cur:
             return await cur.fetchone()
 
+async def _pending_renew_current(tg_id: int, pending, tariffs) -> dict | None:
+    """Неоплаченный счёт — только если он совпадает с нынешней котировкой.
+
+    renew()/buy() переиспользуют счёт только при точном совпадении цены,
+    срока, мест и отсутствия подарка — как handle_pay_invoice в боте; баннер
+    «Продолжить оплату» в renew_options/buy_options той же проверки не делал:
+    счёт, созданный до применения/снятия промокода, смены цены тарифа или
+    числа мест, показывался как есть. Оплата по нему — по полной цене при
+    висящем промокоде, а вебхук apply_paid_payment списывает висящий промокод
+    (record_promo_use) при нулевой скидке: код сгорает без выгоды. Устаревший
+    счёт не показывается вовсе — renew()/buy() создадут свежий по нынешним
+    ценам. Возвращает тот же dict, что renew_options/buy_options, или None.
+    """
+    if not pending or not pending[8]:
+        return None
+    try:
+        period = int(pending[5] or 0)
+        amount = int(pending[4])
+        extra = int(pending[11] or 0)
+    except (TypeError, ValueError):
+        return None
+    for t in tariffs:
+        if int(t[2]) != period:
+            continue
+        q = await _renew_quote(tg_id, t, devices=extra)
+        if (q["price"] == amount and q["seconds"] == period
+                and q["extra"] == extra
+                and (q["promo_code"] or "") == (pending[6] or "")):
+            return {"id": pending[0], "amount": pending[4],
+                    "url": pending[8], "period": pending[5]}
+    return None
+
 
 async def _pending_discount(tg_id: int) -> tuple:
     """Висящий промокод на скидку — (код, процент) или (None, 0).
@@ -1344,6 +1376,7 @@ def build_app():
         # Привычный срок — наверх, дальше по сроку, как в боте.
         out.sort(key=lambda d: (0 if d["usual"] else 1, d["seconds"]))
         pending = await _latest_pending(tg_id, devices=False)
+        current = await _pending_renew_current(tg_id, pending, tariffs)
         return web.json_response({
             "tariffs": out,
             "until": end.strftime("%d.%m.%Y"),
@@ -1353,9 +1386,8 @@ def build_app():
             "promo": ({"code": quote0["promo_code"],
                        "percent": quote0["promo_percent"]}
                       if quote0["promo_code"] else None),
-            "pending": ({"id": pending[0], "amount": pending[4],
-                         "url": pending[8], "period": pending[5]}
-                        if pending and pending[8] else None),
+            "pending": current,
+            "pending_stale": bool(pending and pending[8] and not current),
         })
 
     async def payments_more(request):
@@ -1666,6 +1698,7 @@ def build_app():
                                      and per_month == best
                                      and len(tariffs) > 1)})
         pending = await _latest_pending(tg_id, devices=False)
+        current = await _pending_renew_current(tg_id, pending, tariffs)
         return web.json_response({
             "trial": ({"seconds": trial_sec, "text": fmt_duration(trial_sec)}
                       if trial_sec > 0 else None),
@@ -1673,9 +1706,8 @@ def build_app():
             "presets_ready": bool(_paid_presets_ready(cfg)),
             "auto_trial": bool(cfg.get("auto_approve_trial", False)),
             "pending_request": bool(await get_pending_request(tg_id)),
-            "pending": ({"id": pending[0], "amount": pending[4],
-                         "url": pending[8], "period": pending[5]}
-                        if pending and pending[8] else None),
+            "pending": current,
+            "pending_stale": bool(pending and pending[8] and not current),
         })
 
     async def trial_request(request):

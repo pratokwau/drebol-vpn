@@ -1050,11 +1050,13 @@ body.tg-fullscreen .tabs { top:96px; }
 
    var s = p.subscription;
    var mark = s.status === "expired" ? pill("закончилась", "bad")
+            : s.status === "renewal" ? pill("ждёт оплаты", "warn")
             : !s.enabled ? pill("на паузе", "warn") : pill("активна", "ok");
    var plan = s.plan === "paid" ? '<span class="gem">💎</span> Премиум' : "🆓 Пробный период";
    var big = s.status === "expired" ? "Подписка закончилась"
            : (s.left_text ? esc(s.left_text) : "до " + esc(s.until));
    var bigSub = s.status === "expired" ? "Продлите здесь — доступ вернётся сразу."
+              : s.status === "renewal" ? "Срок вышел — оплатите, чтобы вернуть доступ."
               : (s.left_text ? "осталось · до " + esc(fmtDate(s.until)) : "действует");
    if (s.status !== "expired" && s.left > 0 && s.left <= 3 * 86400) {
      bigSub += " · скоро закончится — продлите, чтобы не терять доступ";
@@ -1709,6 +1711,8 @@ body.tg-fullscreen .tabs { top:96px; }
                'onclick="openPay(pendingPayUrl)">Продолжить оплату</button>' +
                '<button class="btn btn-ghost" type="button" onclick="pollPayment(' +
                d.pending.id + ', 90)">Проверить оплату</button></div>';
+     } else if (d.pending_stale) {
+       html += '<p class="card-sub">⏳ Старый неоплаченный счёт больше не подходит к нынешним ценам — выберите тариф заново.</p>';
      }
      // Подсказки как в боте: привычный срок и выгодный тариф.
      var hints = [];
@@ -1766,9 +1770,23 @@ body.tg-fullscreen .tabs { top:96px; }
      .catch(function () { haptic("error"); toast("Не получилось — попробуйте позже."); });
  }
  function removePromo() {
+   // Как applyPromo рядом: тост «убран» — только при 200; при техработах
+   // и неподписке на канал — перезагрузка как в applyPromo, при прочих
+   // ошибках — честный тост, а перерисовка покажет реальное состояние.
    api("/api/promo/remove", {method: "POST", body: "{}"})
-     .then(function () { toast("Промокод убран"); loadRenew(); })
-     .catch(function () { loadRenew(); });
+     .then(function (r) {
+       if (r.status === 200) { toast("Промокод убран"); loadRenew(); return; }
+       if (r.data && r.data.error === "maintenance") { load(true); return; }
+       if (r.data && r.data.error === "not_subscribed") { load(true); return; }
+       haptic("error");
+       toast("Не получилось убрать промокод — попробуйте позже.");
+       loadRenew();
+     })
+     .catch(function () {
+       haptic("error");
+       toast("Не получилось убрать промокод — попробуйте позже.");
+       loadRenew();
+     });
  }
  function lockTariffs() {
    // Двойной тап по тарифу — второй счёт: блокируем все .tariff на время
@@ -2136,6 +2154,8 @@ body.tg-fullscreen .tabs { top:96px; }
                'onclick="openPay(buyPendingUrl)">Продолжить оплату</button>' +
                '<button class="btn btn-ghost" type="button" onclick="pollBuy(' +
                d.pending.id + ', 90)">Проверить оплату</button></div>';
+     } else if (d.pending_stale) {
+       html += '<p class="card-sub">⏳ Старый неоплаченный счёт больше не подходит к нынешним ценам — выберите тариф заново.</p>';
      }
      html += '<p class="card-sub">Или купите подписку сразу — выберите срок, оплата через платёжную систему.</p>';
      html += '<div class="tariffs">';
