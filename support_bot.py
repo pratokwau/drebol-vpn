@@ -219,6 +219,23 @@ async def cmd_start(update: Update, context) -> None:
         parse_mode="HTML")
 
 
+async def _record_message(user_id: int, msg, from_admin: bool) -> bool:
+    """Реплика диалога → support_messages (история в веб-админке).
+
+    Вызывается только после успешной доставки; ошибка записи не роняет
+    доставку и никогда не бросается наружу (см. db.record_support_message:
+    там же best-effort защита от дублей при ретраях Telegram).
+    """
+    try:
+        text, file_id, file_type = db.extract_support_message(msg)
+        return await db.record_support_message(
+            user_id, text, from_admin, file_id, file_type)
+    except Exception as e:
+        log.error("record message user=%s from_admin=%s: %s",
+                  user_id, from_admin, e)
+        return False
+
+
 async def _react_sent(msg) -> None:
     """👍 на сообщение юзера — подтверждение, что оно ушло в поддержку.
 
@@ -256,6 +273,7 @@ async def on_user_message(update: Update, context) -> None:
         return
     try:
         await msg.copy(chat_id=group_id, message_thread_id=topic_id)
+        await _record_message(user.id, msg, False)
         await db.touch_support_topic(user.id)
         await _react_sent(msg)
     except Exception as e:
@@ -266,6 +284,7 @@ async def on_user_message(update: Update, context) -> None:
         if new_topic and new_topic != topic_id:
             try:
                 await msg.copy(chat_id=group_id, message_thread_id=new_topic)
+                await _record_message(user.id, msg, False)
                 await db.touch_support_topic(user.id)
                 await _react_sent(msg)
                 return
@@ -363,6 +382,25 @@ async def _deliver_to_user(context, msg, user_id: int) -> str:
         return "failed"
 
 
+def _is_recordable_admin(msg, group_id: int) -> bool:
+    """Реплика человека для истории поддержки или нет.
+
+    Обычный человек (from_user, не бот) — да. Анонимный админ пишет
+    от имени самой группы: from_user None, а sender_chat — группа
+    поддержки; это тоже реплика человека. Сообщения ботов — нет
+    (веб-ответы и DM уже записаны в своих точках происхождения).
+    Сообщения чужих каналов (sender_chat — не группа) — нет.
+    """
+    if msg.from_user:
+        return not msg.from_user.is_bot
+    sender = getattr(msg, "sender_chat", None)
+    sender_id = getattr(sender, "id", None)
+    try:
+        return sender_id is not None and int(sender_id) == int(group_id)
+    except (TypeError, ValueError):
+        return False
+
+
 async def on_group_message(update: Update, context) -> None:
     """Сообщение в группе (в теме) → переслать юзеру в бота поддержки.
 
@@ -400,6 +438,12 @@ async def on_group_message(update: Update, context) -> None:
     delivered = await _deliver_to_user(context, msg, user_id)
     if delivered in ("support", "main"):
         await db.touch_support_topic(user_id)
+        # В историю — только реплики людей: ответы основного бота
+        # (веб-админка, DM админа) уже записаны в своих точках
+        # происхождения, иначе каждый веб-ответ здесь задвоится.
+        # Анонимный админ (сообщение от самой группы) — тоже человек.
+        if _is_recordable_admin(msg, int(group_id)):
+            await _record_message(user_id, msg, True)
     if delivered == "main":
         # Тихий знак прямо на сообщении: ушло основным ботом, потому что
         # бота поддержки человек заблокировал.

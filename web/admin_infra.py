@@ -20,6 +20,7 @@ import logging
 import os
 import re
 import subprocess
+import time
 from datetime import datetime
 from types import SimpleNamespace
 
@@ -3489,6 +3490,64 @@ async def _send_media(bot, *, chat_id, file_id, file_type, caption=None,
     return await bot.send_document(chat_id=chat_id, document=file_id, **kw)
 
 
+_SUPPORT_BOT = None
+# Время (monotonic) последней неудачной инициализации: повтор — не чаще
+# раза в _SUPPORT_BOT_RETRY_SECONDS, а не «навсегда» (залипание флага
+# роняло бы media fallback до рестарта веба). Пустой токен — отдельный
+# лэтч: без токена пытаться бессмысленно до рестарта/правки конфига.
+_SUPPORT_BOT_FAILED_AT = 0.0
+_SUPPORT_BOT_NO_TOKEN = False
+_SUPPORT_BOT_RETRY_SECONDS = 60
+# Гонка при первом параллельном вызове: без лока два /media могли
+# создать два экземпляра Bot и дважды вызвать initialize().
+_SUPPORT_BOT_LOCK = asyncio.Lock()
+
+
+async def _get_support_bot():
+    """Ленивый Bot поддержки для /media: file_id привязан к боту,
+    файл, записанный ботом поддержки, основным ботом не скачать.
+    Экземпляр кэшируется на уровне модуля, initialize — один раз
+    (прецедент _main_bot в support_bot.py)."""
+    global _SUPPORT_BOT, _SUPPORT_BOT_FAILED_AT, _SUPPORT_BOT_NO_TOKEN
+    if _SUPPORT_BOT is not None:
+        return _SUPPORT_BOT
+    if _SUPPORT_BOT_NO_TOKEN:
+        return None
+    if time.monotonic() - _SUPPORT_BOT_FAILED_AT < _SUPPORT_BOT_RETRY_SECONDS:
+        return None
+    async with _SUPPORT_BOT_LOCK:
+        # Повторная проверка под локом: пока ждали, другой вызов мог
+        # создать бота или только что упасть (и тогда действует троттлинг).
+        if _SUPPORT_BOT is not None:
+            return _SUPPORT_BOT
+        if _SUPPORT_BOT_NO_TOKEN:
+            return None
+        if (time.monotonic() - _SUPPORT_BOT_FAILED_AT
+                < _SUPPORT_BOT_RETRY_SECONDS):
+            return None
+        bot = None
+        try:
+            from config import load_config
+            token = (load_config().get("support_bot_token") or "").strip()
+            if not token:
+                _SUPPORT_BOT_NO_TOKEN = True
+                return None
+            from telegram import Bot
+            bot = Bot(token)
+            await bot.initialize()
+            _SUPPORT_BOT = bot
+            return bot
+        except Exception as ex:
+            logging.error("админка: support bot for media: %s", ex)
+            _SUPPORT_BOT_FAILED_AT = time.monotonic()
+            if bot is not None:
+                try:
+                    await bot.shutdown()
+                except Exception:
+                    pass
+            return None
+
+
 async def media_get(request):
     """GET /media/{file_id} — файл из Telegram для истории темы:
     бот скачивает его по file_id и отдаёт браузеру. Только сессия
@@ -3504,15 +3563,28 @@ async def media_get(request):
     bot = get_bot()
     if bot is None:
         return _json_error("no_bot", 503)
-    try:
-        tg_file = await bot.get_file(file_id)
+
+    async def _download(b):
+        f = await b.get_file(file_id)
         import io
         buf = io.BytesIO()
-        await tg_file.download_to_memory(buf)
-        data = buf.getvalue()
+        await f.download_to_memory(buf)
+        return f, buf.getvalue()
+
+    try:
+        tg_file, data = await _download(bot)
     except Exception as ex:
-        logging.error("админка: media %s: %s", file_id[:8], ex)
-        return _json_error("media_error", 502)
+        logging.error("админка: media %s main bot: %s", file_id[:8], ex)
+        # file_id мог записать бот поддержки — пробуем его токеном.
+        support_bot = await _get_support_bot()
+        if support_bot is None:
+            return _json_error("media_error", 502)
+        try:
+            tg_file, data = await _download(support_bot)
+        except Exception as ex2:
+            logging.error("админка: media %s support bot: %s",
+                          file_id[:8], ex2)
+            return _json_error("media_error", 502)
     import mimetypes
     import os
     path = getattr(tg_file, "file_path", "") or ""

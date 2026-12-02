@@ -1,6 +1,9 @@
+import logging
 import os
 import aiosqlite
 from config import INSTALL_DIR
+
+log = logging.getLogger(__name__)
 
 DB_PATH = os.path.join(INSTALL_DIR, "bot.db")
 MSGS_PER_PAGE = 5
@@ -1357,6 +1360,139 @@ async def add_support_message(user_id: int, text: str, from_admin: bool = False,
         await db.commit()
 
 
+# Подписи-заглушки для сообщений без текста (единый словарь, план §3):
+# ключ — file_type из extract_support_message. У document подпись
+# зависит от имени файла — шаблон с {name}; остальные — готовые строки.
+# Переиспользуется в web/admin_users.py (user_dm); core/admin_dm._preview
+# намеренно не сведён сюда — у него свои короткие строчные подписи
+# для лог-канала, а не для истории.
+SUPPORT_PLACEHOLDERS = {
+    "photo": "🖼 Фото",
+    "document": "📎 {name}",
+    "voice": "🎤 Голосовое сообщение",
+    "video": "🎬 Видео",
+    "video_note": "⭕ Видеосообщение",
+    "audio": "🎵 Аудио",
+    "animation": "🎞 GIF",
+    "sticker": "🙂 Стикер",
+    "location": "📍 Геопозиция",
+    "contact": "👤 Контакт",
+    "poll": "📊 Опрос",
+}
+
+# Текст для сообщения, которое не удалось никак отобразить.
+SUPPORT_FALLBACK_TEXT = "📎 Вложение"
+
+
+def extract_support_message(msg) -> tuple:
+    """Сообщение Telegram → (text, file_id, file_type) для support_messages.
+
+    Единый маппинг для всех писателей истории поддержки (support_bot,
+    core/admin_dm, web/admin_users): text — всегда непустой (колонка
+    NOT NULL), file_type="photo" — картинка, остальное с file_id —
+    вложение. Подписи-заглушки — из SUPPORT_PLACEHOLDERS выше.
+    Работает и на фейковых объектах (только getattr), без telegram.
+    """
+    text = getattr(msg, "text", None)
+    if text:
+        return text, None, None
+    caption = getattr(msg, "caption", None) or ""
+    photo = getattr(msg, "photo", None)
+    if photo:
+        fid = getattr(photo[-1], "file_id", None)
+        return caption or SUPPORT_PLACEHOLDERS["photo"], fid, "photo"
+    document = getattr(msg, "document", None)
+    if document:
+        name = getattr(document, "file_name", None) or "файл"
+        return (caption
+                or SUPPORT_PLACEHOLDERS["document"].format(name=name),
+                getattr(document, "file_id", None), "document")
+    voice = getattr(msg, "voice", None)
+    if voice:
+        return (SUPPORT_PLACEHOLDERS["voice"],
+                getattr(voice, "file_id", None), "voice")
+    video = getattr(msg, "video", None)
+    if video:
+        return (caption or SUPPORT_PLACEHOLDERS["video"],
+                getattr(video, "file_id", None), "video")
+    video_note = getattr(msg, "video_note", None)
+    if video_note:
+        return (SUPPORT_PLACEHOLDERS["video_note"],
+                getattr(video_note, "file_id", None), "video_note")
+    audio = getattr(msg, "audio", None)
+    if audio:
+        return (caption or SUPPORT_PLACEHOLDERS["audio"],
+                getattr(audio, "file_id", None), "audio")
+    animation = getattr(msg, "animation", None)
+    if animation:
+        return (caption or SUPPORT_PLACEHOLDERS["animation"],
+                getattr(animation, "file_id", None), "animation")
+    sticker = getattr(msg, "sticker", None)
+    if sticker:
+        return (getattr(sticker, "emoji", None)
+                or SUPPORT_PLACEHOLDERS["sticker"],
+                getattr(sticker, "file_id", None), "sticker")
+    if getattr(msg, "location", None):
+        return SUPPORT_PLACEHOLDERS["location"], None, None
+    if getattr(msg, "contact", None):
+        return SUPPORT_PLACEHOLDERS["contact"], None, None
+    if getattr(msg, "poll", None):
+        return SUPPORT_PLACEHOLDERS["poll"], None, None
+    return SUPPORT_FALLBACK_TEXT, None, None
+
+
+
+# Окно best-effort дедупликации реплик (ретраи Telegram): две одинаковые
+# записи подряд внутри окна схлопываются в одну. Точная дедупликация
+# требует колонки tg_message_id — изменение схемы, вне мандата.
+_DEDUP_WINDOW_SECONDS = 30
+
+
+async def record_support_message(user_id: int, text: str,
+                                 from_admin: bool = False,
+                                 file_id: str | None = None,
+                                 file_type: str | None = None) -> bool:
+    """Записать реплику в историю поддержки с защитой от дублей.
+
+    Перед вставкой смотрит последнюю запись юзера: совпали
+    (text, file_id, from_admin) и создана в пределах окна —
+    вставку пропускаем. Возвращает True при вставке, False при
+    пропуске/ошибке. Ошибка записи никогда не бросается наружу:
+    доставка сообщения первична, запись — вторична.
+    """
+    try:
+        text = text or SUPPORT_FALLBACK_TEXT
+        async with aiosqlite.connect(DB_PATH) as conn:
+            async with conn.execute(
+                "SELECT text, file_id, from_admin, created_at "
+                "FROM support_messages WHERE user_id = ? "
+                "ORDER BY id DESC LIMIT 1", (user_id,)) as cur:
+                last = await cur.fetchone()
+        if last:
+            try:
+                from datetime import datetime, timezone
+                created = datetime.strptime(
+                    last[3], "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+                age = (datetime.now(timezone.utc) - created).total_seconds()
+            except Exception as e:
+                # Битый created_at: дедупликация невозможна, но запись
+                # не должна молча терять защиту — пишем в лог и идём
+                # дальше без неё (age=None → вставка состоится).
+                log.warning("record_support_message user=%s: "
+                            "bad created_at %r: %s", user_id, last[3], e)
+                age = None
+            if (last[0] == text and last[1] == file_id
+                    and bool(last[2]) == bool(from_admin)
+                    and age is not None and 0 <= age <= _DEDUP_WINDOW_SECONDS):
+                return False
+        await add_support_message(user_id, text, from_admin, file_id, file_type)
+        return True
+    except Exception as e:
+        log.error("record_support_message user=%s type=%s: %s",
+                  user_id, file_type, e)
+        return False
+
+
 async def get_support_messages(user_id: int, page: int = 1):
     offset = (page - 1) * MSGS_PER_PAGE
     async with aiosqlite.connect(DB_PATH) as db:
@@ -1368,7 +1504,7 @@ async def get_support_messages(user_id: int, page: int = 1):
             SELECT text, from_admin, datetime(created_at, 'localtime'), file_id, file_type
             FROM support_messages
             WHERE user_id = ?
-            ORDER BY created_at ASC
+            ORDER BY created_at ASC, id ASC
             LIMIT ? OFFSET ?
         """, (user_id, MSGS_PER_PAGE, offset)) as cur:
             msgs = await cur.fetchall()
@@ -3098,8 +3234,8 @@ async def support_stats() -> dict:
     """Цифры поддержки для сводки и админки: открытые темы, новые за вчера.
 
     Считается по support_topics (живая система бота поддержки), а не по
-    support_messages — та таблица осталась от старых тикетов и больше
-    не пополняется.
+    support_messages — хотя та таблица пополняется каждой репликой
+    диалога (с фикса истории 2026-12-02), статистика по ней не ведётся.
     """
     async with aiosqlite.connect(DB_PATH) as db:
         async def _one(q, params=()):

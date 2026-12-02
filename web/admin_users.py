@@ -582,6 +582,27 @@ async def user_dm(request):
     except Exception as ex:
         logging.error("админка: dm %s: %s", tg_id, ex)
         return web.json_response({"error": "send_failed"}, status=502)
+    if via in ("support", "main"):
+        # Копия легла в тему — реплика админа в историю поддержки:
+        # исходный текст, без шапки/футера доставки. Медиа без подписи —
+        # с подписью-заглушкой из единого словаря SUPPORT_PLACEHOLDERS
+        # (core/database.py), как в extract_support_message.
+        # Ошибка записи не роняет ответ {"ok": True}.
+        rec_text = text
+        if not rec_text and is_media:
+            if file_type == "document":
+                rec_text = db.SUPPORT_PLACEHOLDERS["document"].format(
+                    name=file_name or "файл")
+            else:
+                rec_text = db.SUPPORT_PLACEHOLDERS.get(
+                    file_type, db.SUPPORT_FALLBACK_TEXT)
+        try:
+            await db.record_support_message(
+                tg_id, rec_text or db.SUPPORT_FALLBACK_TEXT, True,
+                file_id if is_media else None,
+                file_type if is_media else None)
+        except Exception as ex:
+            logging.error("админка: dm history %s: %s", tg_id, ex)
     try:
         from core.log_channel import send_log
         await send_log(bot, f"📌 Админ → <code>{tg_id}</code> "

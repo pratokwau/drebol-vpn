@@ -792,6 +792,137 @@ async def money_and_expiry(bot, sub_id):
               "статус ACTIVE", pu.get("status"))
 
 
+# ── История поддержки ─────────────────────────────────────────────────────────
+
+async def support_history_check():
+    """История поддержки: запись/чтение через support_messages.
+
+    Только база: без панели, платежей и Telegram. Свои строки удаляет
+    сама; уборка в cleanup() удаляет их повторно, если что-то осталось.
+    """
+    log.part("История поддержки")
+    from core.database import (
+        DB_PATH, add_support_message, get_support_messages,
+        record_support_message,
+    )
+    import aiosqlite
+    try:
+        await add_support_message(TEST_TG_ID, "самотест: вопрос юзера")
+        await add_support_message(TEST_TG_ID, "самотест: ответ админа",
+                                  from_admin=True, file_id="fid-test",
+                                  file_type="photo")
+        msgs, pages = await get_support_messages(TEST_TG_ID)
+        texts = [m[0] for m in msgs]
+        log.check("история поддержки читается",
+                  "самотест: вопрос юзера" in texts
+                  and "самотест: ответ админа" in texts,
+                  "оба сообщения", texts)
+        log.check("порядок истории — по времени",
+                  texts.index("самотест: вопрос юзера")
+                  < texts.index("самотест: ответ админа"),
+                  "вопрос раньше ответа", texts)
+        # защита от дублей: повтор той же реплики в пределах окна —
+        # одна строка, а не две.
+        first = await record_support_message(TEST_TG_ID, "самотест: повтор",
+                                             from_admin=False)
+        dup = await record_support_message(TEST_TG_ID, "самотест: повтор",
+                                           from_admin=False)
+        log.check("повторная реплика не дублируется",
+                  first is True and dup is False,
+                  "первая вставлена, вторая пропущена", (first, dup))
+        async with aiosqlite.connect(DB_PATH) as conn:
+            async with conn.execute(
+                "SELECT COUNT(*) FROM support_messages WHERE user_id = ? "
+                "AND text = ?", (TEST_TG_ID, "самотест: повтор")) as cur:
+                n = (await cur.fetchone())[0]
+        log.check("в базе одна строка повтора", n == 1, "1", n)
+        # Маппинг сообщения → запись (фикс ревью: единый словарь
+        # SUPPORT_PLACEHOLDERS, без инлайн-подписей в трёх местах).
+        from core.database import (
+            SUPPORT_FALLBACK_TEXT, SUPPORT_PLACEHOLDERS,
+            extract_support_message,
+        )
+        from types import SimpleNamespace as _NS
+        _P = SUPPORT_PLACEHOLDERS
+        _cases = [
+            (_NS(text="привет"), ("привет", None, None)),
+            (_NS(caption="", photo=[_NS(file_id="f1")]),
+             (_P["photo"], "f1", "photo")),
+            (_NS(caption="подпись", photo=[_NS(file_id="f1")]),
+             ("подпись", "f1", "photo")),
+            (_NS(document=_NS(file_id="fd", file_name="отчёт.pdf")),
+             (_P["document"].format(name="отчёт.pdf"), "fd", "document")),
+            (_NS(voice=_NS(file_id="fv")),
+             (_P["voice"], "fv", "voice")),
+            (_NS(video_note=_NS(file_id="fvn")),
+             (_P["video_note"], "fvn", "video_note")),
+            (_NS(sticker=_NS(file_id="fst", emoji=None)),
+             (_P["sticker"], "fst", "sticker")),
+            (_NS(location=_NS(latitude=1.0, longitude=2.0)),
+             (_P["location"], None, None)),
+            (_NS(), (SUPPORT_FALLBACK_TEXT, None, None)),
+        ]
+        _got = [extract_support_message(m) for m, _ in _cases]
+        _want = [w for _, w in _cases]
+        log.check("маппинг сообщения → история", _got == _want, _want, _got)
+        # Анонимный админ (фикс ревью): from_user None + sender_chat —
+        # сама группа → записывается; чужой канал и боты — нет.
+        try:
+            from support_bot import _is_recordable_admin
+            _anon_ok = (
+                _is_recordable_admin(
+                    _NS(from_user=_NS(is_bot=False), sender_chat=None),
+                    12345) is True
+                and _is_recordable_admin(
+                    _NS(from_user=_NS(is_bot=True), sender_chat=None),
+                    12345) is False
+                and _is_recordable_admin(
+                    _NS(from_user=None, sender_chat=_NS(id=12345)),
+                    12345) is True
+                and _is_recordable_admin(
+                    _NS(from_user=None, sender_chat=_NS(id=999)),
+                    12345) is False
+                and _is_recordable_admin(
+                    _NS(from_user=None, sender_chat=None),
+                    12345) is False)
+            log.check("анонимный админ записывается, чужой канал — нет",
+                      _anon_ok, "human/anon True, bot/channel/none False",
+                      _anon_ok)
+        except Exception as e:
+            log.check("анонимный админ записывается, чужой канал — нет",
+                      False, "импорт support_bot", str(e))
+        # Битый created_at (фикс ревью: тихий except → log.warning):
+        # дедупликация без возраста невозможна, но запись всё равно идёт.
+        async with aiosqlite.connect(DB_PATH) as conn:
+            await conn.execute(
+                "INSERT INTO support_messages "
+                "(user_id, text, from_admin, is_read, created_at) "
+                "VALUES (?, ?, 0, 0, 'not-a-date')",
+                (TEST_TG_ID, "самотест: битая дата"))
+            await conn.commit()
+        _bad = await record_support_message(
+            TEST_TG_ID, "самотест: битая дата", from_admin=False)
+        async with aiosqlite.connect(DB_PATH) as conn:
+            async with conn.execute(
+                "SELECT COUNT(*) FROM support_messages WHERE user_id = ? "
+                "AND text = ?", (TEST_TG_ID, "самотест: битая дата")) as cur:
+                _n_bad = (await cur.fetchone())[0]
+        log.check("битый created_at не роняет запись",
+                  _bad is True and _n_bad == 2,
+                  "вставлена, строк 2", (_bad, _n_bad))
+    except Exception as e:
+        log.crash("история поддержки", e)
+    finally:
+        try:
+            async with aiosqlite.connect(DB_PATH) as conn:
+                await conn.execute(
+                    "DELETE FROM support_messages WHERE user_id = ?",
+                    (TEST_TG_ID,))
+                await conn.commit()
+        except Exception:
+            pass
+
+
 # ── Уборка ────────────────────────────────────────────────────────────────────
 
 async def cleanup(bot, sub_id):
@@ -906,6 +1037,7 @@ async def main():
             await money_and_expiry(bot, sub_id)
         else:
             log.note("подписку создать не удалось — дальше проверять нечего")
+        await support_history_check()
     except Exception as e:
         import traceback
         log.crash("прогон упал на полпути", e)

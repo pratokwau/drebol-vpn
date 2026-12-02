@@ -18,9 +18,12 @@
 основной бот, как работало раньше.
 """
 from html import escape
+import logging
 
 from config import load_config
 import core.database as db
+
+log = logging.getLogger(__name__)
 
 
 def _footer() -> str:
@@ -181,6 +184,16 @@ async def deliver_admin_message(bot, msg, target_id: int) -> dict:
                      f"({via}): {_preview(msg)}")
         except Exception:
             pass
+        if via in ("support", "main"):
+            # Копия легла в тему — реплика админа в историю поддержки.
+            # Пишем исходный текст, без шапки/футера доставки.
+            # Ошибка записи не превращает успешную доставку в ошибку.
+            try:
+                text, file_id, file_type = db.extract_support_message(msg)
+                await db.record_support_message(
+                    target_id, text, True, file_id, file_type)
+            except Exception as e:
+                log.error("admin_dm record %s: %s", target_id, e)
         return {"ok": True, "via": via, "report": report}
     except Exception as e:
         return {"ok": False, "error": str(e)}
