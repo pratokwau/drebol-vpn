@@ -3489,13 +3489,21 @@ def _support_dm_footer() -> str:
             "«🛟 Поддержка» в меню этого бота.")
 
 
+MEDIA_NO_CAPTION = ("video_note", "sticker")
+# Типы медиа без подписи: send_video_note и send_sticker подпись
+# не принимают — текст при них шлётся отдельным сообщением
+# вызывающей стороной (support_topic_reply / user_dm).
+
+
 async def _send_media(bot, *, chat_id, file_id, file_type, caption=None,
                       thread_id=None, parse_mode=None):
-    """Фото/видео/аудио/документ по file_id (file_id — из POST /media/upload).
+    """Фото/видео/аудио/документ/голосовое/GIF/кружок/стикер по file_id
+    (file_id — из POST /media/upload).
     Близнец такого же хелпера в admin_users.py (DM) — держим оба,
     чтобы не тянуть кросс-импорт между модулями админки в тестах.
-    Подпись — у всех типов, кроме стикера (его здесь нет: webp уходит
-    как фото)."""
+    Подпись — у всех типов, кроме video_note и sticker: их send_*
+    подписи не принимают, caption для них сюда не передаётся —
+    текст шлёт отдельным сообщением вызывающая сторона."""
     kw = {}
     if thread_id is not None:
         kw["message_thread_id"] = thread_id
@@ -3509,6 +3517,21 @@ async def _send_media(bot, *, chat_id, file_id, file_type, caption=None,
         return await bot.send_video(chat_id=chat_id, video=file_id, **kw)
     if file_type == "audio":
         return await bot.send_audio(chat_id=chat_id, audio=file_id, **kw)
+    if file_type == "voice":
+        return await bot.send_voice(chat_id=chat_id, voice=file_id, **kw)
+    if file_type == "animation":
+        return await bot.send_animation(chat_id=chat_id, animation=file_id,
+                                      **kw)
+    if file_type in MEDIA_NO_CAPTION:
+        # Без подписи и parse_mode — только тред, если он есть.
+        kw2 = {}
+        if thread_id is not None:
+            kw2["message_thread_id"] = thread_id
+        if file_type == "video_note":
+            return await bot.send_video_note(chat_id=chat_id,
+                                             video_note=file_id, **kw2)
+        return await bot.send_sticker(chat_id=chat_id, sticker=file_id,
+                                      **kw2)
     return await bot.send_document(chat_id=chat_id, document=file_id, **kw)
 
 
@@ -3687,7 +3710,8 @@ async def support_topic_reply(request):
         if not isinstance(file_id, str) or not file_id.strip():
             return _json_error("bad_file_id")
         file_id = file_id.strip()
-        if file_type not in ("photo", "document", "video", "audio"):
+        if file_type not in ("photo", "document", "video", "audio",
+                             "voice", "video_note", "animation", "sticker"):
             return _json_error("bad_file_type")
     elif not text:
         return _json_error("bad_request")
@@ -3708,14 +3732,27 @@ async def support_topic_reply(request):
     # юзера в группе поддержки, а бот поддержки копирует его юзеру.
     # Если основного бота нет в группе (отправка в тему падает) — шлём
     # ответ юзеру напрямую в личку основного бота.
-    # Медиа — тем же путём: _send_media (photo/video/audio/document)
-    # вместо send_message.
+    # Медиа — тем же путём: _send_media (photo/video/audio/document/
+    # voice/animation/video_note/sticker) вместо send_message.
+    # У video_note и стикера подписи нет: текст при них — отдельным
+    # сообщением следом, иначе он потерялся бы.
     if group_id:
         try:
             if is_media:
-                await _send_media(bot, chat_id=group_id, file_id=file_id,
-                                  file_type=file_type, caption=text or None,
-                                  thread_id=topic_id)
+                if file_type in MEDIA_NO_CAPTION:
+                    await _send_media(bot, chat_id=group_id,
+                                      file_id=file_id, file_type=file_type,
+                                      thread_id=topic_id)
+                    if text:
+                        await bot.send_message(
+                            chat_id=group_id, message_thread_id=topic_id,
+                            text=text)
+                else:
+                    await _send_media(bot, chat_id=group_id,
+                                      file_id=file_id,
+                                      file_type=file_type,
+                                      caption=text or None,
+                                      thread_id=topic_id)
             else:
                 await bot.send_message(chat_id=group_id,
                                        message_thread_id=topic_id, text=text)
@@ -3729,10 +3766,18 @@ async def support_topic_reply(request):
         # продолжить общение. Схема та же: текст + приписка; медиа —
         # подпись + приписка при ≤1024, иначе медиа + приписка
         # отдельным сообщением; медиа без подписи — медиа + приписка.
+        # У video_note и стикера подписи нет вовсе: медиа, потом
+        # текст + приписка одним сообщением.
         footer = _support_dm_footer()
         try:
             if is_media:
-                if text:
+                if file_type in MEDIA_NO_CAPTION:
+                    await _send_media(bot, chat_id=user_id, file_id=file_id,
+                                      file_type=file_type)
+                    await bot.send_message(
+                        chat_id=user_id,
+                        text=((text + footer) if text else footer.strip()))
+                elif text:
                     caption = text + footer
                     if len(caption) <= 1024:
                         await _send_media(bot, chat_id=user_id,

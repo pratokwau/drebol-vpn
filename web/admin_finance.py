@@ -1418,6 +1418,40 @@ async def server_mark(request):
 # Лимит Bot API на фото — 10 МБ. Больше Telegram всё равно не примет.
 MAX_BROADCAST_PHOTO_BYTES = 10 * 1024 * 1024
 
+# Лимит Bot API на стикер — 512 КБ, одна сторона картинки ровно 512 px.
+STICKER_MAX_BYTES = 512 * 1024
+
+
+def _webp_dimensions(data):
+    """(width, height) webp-картинки или None, если не webp/не распознано.
+
+    Чистый python, без Pillow: размеры лежат в заголовке чанка —
+    VP8X (расширенный), VP8L (без потерь) или VP8 (с потерями).
+    Нужен для валидации стикера до отправки в Telegram: неверные
+    размеры Bot API отклоняет, а так админ получает понятную ошибку
+    сразу, а не 502 от Telegram."""
+    if len(data) < 12 or data[:4] != b"RIFF" or data[8:12] != b"WEBP":
+        return None
+    chunk = data[12:16]
+    if chunk == b"VP8X":
+        if len(data) < 30:
+            return None
+        w = int.from_bytes(data[24:27], "little") + 1
+        h = int.from_bytes(data[27:30], "little") + 1
+        return w, h
+    if chunk == b"VP8L":
+        if len(data) < 25:
+            return None
+        v = int.from_bytes(data[21:25], "little")
+        return (v & 0x3FFF) + 1, ((v >> 14) & 0x3FFF) + 1
+    if chunk == b"VP8 ":
+        if len(data) < 30 or data[23:26] != b"\x9d\x01\x2a":
+            return None
+        w = int.from_bytes(data[26:28], "little") & 0x3FFF
+        h = int.from_bytes(data[28:30], "little") & 0x3FFF
+        return w, h
+    return None
+
 
 async def _upload_photo(request, audit_action):
     """Загрузка файла: multipart/form-data, поле "photo" или "file".
@@ -1431,9 +1465,14 @@ async def _upload_photo(request, audit_action):
     (broadcast_photo_upload / channel_photo_upload / media_upload).
     Поле "photo" — как раньше, только image/*; поле "file" — любой тип
     (картинка из него тоже уходит как фото, видео — как видео, аудио —
-    как аудио). Ответ: {ok, file_id,
+    как аудио; плюс особые типы для DM/ответов в теме: GIF —
+    send_animation, webp — send_sticker, ogg/opus — send_voice,
+    видео с kind=video_note — send_video_note). Поле kind — текстовое,
+    только "video"/"video_note", шлётся до файла, на не-видео
+    игнорируется. Ответ: {ok, file_id,
     photo_file_id (алиас для фото), file_type:
-    "photo"|"document"|"video"|"audio",
+    "photo"|"document"|"video"|"audio"|"voice"|"video_note"|
+    "animation"|"sticker",
     file_name, size, width, height (размеры — для фото и видео)}."""
     from aiohttp import web
     from config import ADMIN_ID
@@ -1445,15 +1484,21 @@ async def _upload_photo(request, audit_action):
     except Exception:
         return web.json_response({"error": "bad_multipart"}, status=400)
     field = None
+    video_kind = "video"
     try:
         async for part in reader:
-            if part.name in ("photo", "file"):
+            if part.name == "kind" and video_kind == "video":
+                video_kind = (await part.read()).decode(
+                    "utf-8", "replace").strip()
+            elif part.name in ("photo", "file"):
                 field = part
                 break
     except Exception:
         return web.json_response({"error": "bad_multipart"}, status=400)
     if field is None:
         return web.json_response({"error": "no_photo"}, status=400)
+    if video_kind not in ("video", "video_note"):
+        return web.json_response({"error": "bad_kind"}, status=400)
     ctype = (field.headers.get("Content-Type") or "").split(";")[0].strip().lower()
     is_photo_field = field.name == "photo"
     if is_photo_field and not ctype.startswith("image/"):
@@ -1462,6 +1507,20 @@ async def _upload_photo(request, audit_action):
     is_video = ctype.startswith("video/")
     is_audio = ctype.startswith("audio/")
     file_name = (getattr(field, "filename", None) or "").strip() or "файл"
+    # Особые типы — только для поля "file" (DM/ответы в теме): поле
+    # "photo" рассылки и поста в канал по-прежнему шлёт image/* как
+    # фото, иначе preview/send получили бы file_type без photo_file_id.
+    # Расширение — fallback на случай generic MIME от браузера.
+    _lname = file_name.lower()
+    is_gif = ((not is_photo_field)
+              and (ctype == "image/gif" or _lname.endswith(".gif")))
+    is_sticker = ((not is_photo_field)
+                  and (ctype == "image/webp" or _lname.endswith(".webp")))
+    is_voice = ((not is_photo_field)
+                and (ctype in ("audio/ogg", "application/ogg", "audio/opus")
+                     or _lname.endswith((".ogg", ".oga", ".opus"))))
+    is_video_note = ((not is_photo_field) and is_video
+                   and video_kind == "video_note")
     # Читаем чанками: read_chunk() не упирается в client_max_size
     # сервера (1 МБ по умолчанию), лимит 10 МБ проверяем сами.
     data = bytearray()
@@ -1481,11 +1540,49 @@ async def _upload_photo(request, audit_action):
         return web.json_response(
             {"error": "no_photo" if is_photo_field else "no_file"},
             status=400)
+    if is_sticker:
+        # Стикер — только webp ≤512 КБ, одна сторона ровно 512 px:
+        # Bot API такое отклонит, а так — понятная ошибка сразу.
+        if len(data) > STICKER_MAX_BYTES:
+            return web.json_response({"error": "sticker_too_large"},
+                                     status=400)
+        dims = _webp_dimensions(bytes(data))
+        if dims is None:
+            return web.json_response({"error": "bad_sticker"}, status=400)
+        if max(dims) != 512 or min(dims) < 1:
+            return web.json_response({"error": "bad_sticker_dims"},
+                                     status=400)
     bot = _admin.get_bot()
     if bot is None:
         return web.json_response({"error": "no_bot"}, status=503)
     try:
-        if is_photo:
+        if is_gif:
+            msg = await bot.send_animation(chat_id=ADMIN_ID,
+                                           animation=bytes(data))
+            anim = getattr(msg, "animation", None)
+            file_id = getattr(anim, "file_id", None) if anim else None
+            width = getattr(anim, "width", None) if anim else None
+            height = getattr(anim, "height", None) if anim else None
+        elif is_sticker:
+            msg = await bot.send_sticker(chat_id=ADMIN_ID,
+                                         sticker=bytes(data))
+            st = getattr(msg, "sticker", None)
+            file_id = getattr(st, "file_id", None) if st else None
+            width = getattr(st, "width", None) if st else None
+            height = getattr(st, "height", None) if st else None
+        elif is_voice:
+            msg = await bot.send_voice(chat_id=ADMIN_ID,
+                                       voice=bytes(data))
+            vo = getattr(msg, "voice", None)
+            file_id = getattr(vo, "file_id", None) if vo else None
+            width = height = None
+        elif is_video_note:
+            msg = await bot.send_video_note(chat_id=ADMIN_ID,
+                                            video_note=bytes(data))
+            vn = getattr(msg, "video_note", None)
+            file_id = getattr(vn, "file_id", None) if vn else None
+            width = height = None
+        elif is_photo:
             msg = await bot.send_photo(chat_id=ADMIN_ID, photo=bytes(data))
             sizes = getattr(msg, "photo", None) or []
             largest = sizes[-1] if sizes else None
@@ -1518,16 +1615,20 @@ async def _upload_photo(request, audit_action):
                                   "details": "no file_id in reply"}, status=502)
     # В журнал — только размер и первые 8 символов file_id:
     # полный file_id в логах не нужен, а по префиксу файл находится.
-    kind = ("photo" if is_photo else
+    kind = ("animation" if is_gif else
+            "sticker" if is_sticker else
+            "voice" if is_voice else
+            "video_note" if is_video_note else
+            "photo" if is_photo else
             "video" if is_video else
             "audio" if is_audio else "document")
     await _admin._audit(actor, audit_action,
                         f"{kind} {len(data)} bytes, file_id {file_id[:8]}…")
     resp = {"ok": True, "file_id": file_id, "file_type": kind,
             "file_name": file_name, "size": len(data)}
-    if is_photo:
+    if kind == "photo":
         resp["photo_file_id"] = file_id
-    if is_photo or is_video:
+    if is_photo or is_gif or is_sticker or (is_video and not is_video_note):
         resp["width"] = width
         resp["height"] = height
     return web.json_response(resp)

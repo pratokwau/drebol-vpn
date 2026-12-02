@@ -345,9 +345,9 @@ label.chk input{width:auto;margin:0}
         <div class="card"><h2>Сообщение пользователю</h2><p class="sub">Отправляется от имени бота Drebol VPN: текст, фото или файл. Если у человека есть диалог в поддержке — сообщение уйдёт в его тему в группе, иначе — в основной бот.</p>
           <input id="dm-id" type="number" placeholder="tg_id">
           <textarea id="dm-text" placeholder="текст сообщения"></textarea>
-          <label>Файл (необязательно, до 10 МБ): фото — картинкой, видео — видео, аудио — аудио, остальное — документом. Подпись — текст выше.</label>
+          <label>Файл (необязательно, до 10 МБ): фото — картинкой, видео — видео, голосовое (.ogg) — голосовым, GIF — анимацией, стикер (.webp 512×512, до 512 КБ) — стикером, остальное — документом. Подпись — текст выше (у кружка и стикера текст уходит отдельным сообщением).</label>
           <input id="dm-file" type="file">
-          <div class="btnrow"><button id="btn-dm-file-del" class="ghost">✕ Убрать файл</button><span id="dm-file-msg" class="mut"></span></div>
+          <div class="btnrow"><button id="btn-dm-file-del" class="ghost">✕ Убрать файл</button><label class="mut"><input id="dm-video-note" type="checkbox"> ⭕ видео как кружок</label><span id="dm-file-msg" class="mut"></span></div>
           <button id="btn-dm">Отправить</button>
           <span id="dm-msg" class="mut"></span>
         </div>
@@ -971,9 +971,9 @@ label.chk input{width:auto;margin:0}
           <div class="btnrow" id="sup-pager"></div>
           <div class="btnrow"><select id="sup-tpl-sel"><option value="">Шаблон…</option></select><button id="btn-sup-tpl-ins" class="ghost">Вставить</button></div>
           <textarea id="sup-text" placeholder="ответ юзеру"></textarea>
-          <label>Файл (необязательно, до 10 МБ): фото — картинкой, видео — видео, аудио — аудио, остальное — документом. Подпись — текст выше.</label>
+          <label>Файл (необязательно, до 10 МБ): фото — картинкой, видео — видео, голосовое (.ogg) — голосовым, GIF — анимацией, стикер (.webp 512×512, до 512 КБ) — стикером, остальное — документом. Подпись — текст выше (у кружка и стикера текст уходит отдельным сообщением).</label>
           <input id="sup-file" type="file">
-          <div class="btnrow"><button id="btn-sup-file-del" class="ghost">✕ Убрать файл</button><span id="sup-file-msg" class="mut"></span></div>
+          <div class="btnrow"><button id="btn-sup-file-del" class="ghost">✕ Убрать файл</button><label class="mut"><input id="sup-video-note" type="checkbox"> ⭕ видео как кружок</label><span id="sup-file-msg" class="mut"></span></div>
           <label><input id="sup-close" type="checkbox"> закрыть обращение после ответа</label>
           <div class="btnrow"><button id="btn-sup-reply">Ответить</button><button id="btn-sup-close" class="ghost">Закрыть обращение</button><button id="btn-sup-reopen" class="ghost" style="display:none">↩ Переоткрыть</button><button id="btn-sup-export" class="ghost">⬇ Экспорт переписки</button></div>
           <span id="sup-msg" class="mut"></span>
@@ -1859,13 +1859,17 @@ const DM_VIA_TEXT = {support: "Отправлено в тему поддержк
   main: "Отправлено пользователю в основной бот · тема в группе создана",
   main_plain: "Отправлено пользователю"};
 /* Загрузка файла для DM/ответа в теме: POST /media/upload, возвращает
-   {file_id, file_type, file_name}. Общий для обеих карточек. */
-async function uploadMediaFile(f, msgEl){
-  const fd = new FormData(); fd.append("file", f);
+   {file_id, file_type, file_name}. Общий для обеих карточек.
+   kind="video_note" — видео залить как кружок (видеосообщение);
+   шлётся полем kind до файла, на не-видео бэкенд его игнорирует. */
+async function uploadMediaFile(f, msgEl, kind){
+  const fd = new FormData();
+  if (kind === "video_note") fd.append("kind", "video_note");
+  fd.append("file", f);
   let r, data = {};
   try { r = await fetch(API + "/media/upload", {method: "POST", credentials: "same-origin", headers: {"X-CSRF-Token": csrf()}, body: fd}); data = await r.json(); } catch(e) { msgEl.textContent = "Ошибка загрузки"; return null; }
   if (r.status !== 200 || !data.file_id) { msgEl.textContent = "Ошибка: " + (data.error || r.status); return null; }
-  const typeLabel = {photo: "🖼 Фото загружено", video: "🎥 Видео загружено", audio: "🎵 Аудио загружено"}[data.file_type] || "📎 Файл загружен";
+  const typeLabel = {photo: "🖼 Фото загружено", video: "🎥 Видео загружено", audio: "🎵 Аудио загружено", voice: "🎤 Голосовое загружено", video_note: "⭕ Видеосообщение загружено", animation: "🎞 GIF загружен", sticker: "🙂 Стикер загружен"}[data.file_type] || "📎 Файл загружен";
   msgEl.textContent = typeLabel + " (" + (data.file_name || "файл") + ")";
   return {file_id: data.file_id, file_type: data.file_type, file_name: data.file_name || ""};
 }
@@ -1873,11 +1877,12 @@ let dmFile = null;
 $("dm-file").onchange = async function(){
   const f = $("dm-file").files && $("dm-file").files[0];
   if (!f) return;
-  dmFile = await uploadMediaFile(f, $("dm-file-msg"));
-  if (!dmFile) $("dm-file").value = "";
+  if (!f.type || !f.type.startsWith("video/")) $("dm-video-note").checked = false;
+  dmFile = await uploadMediaFile(f, $("dm-file-msg"), $("dm-video-note").checked ? "video_note" : null);
+  if (!dmFile) { $("dm-file").value = ""; $("dm-video-note").checked = false; }
 };
 $("btn-dm-file-del").onclick = function(){
-  dmFile = null; $("dm-file").value = ""; $("dm-file-msg").textContent = "Файл убран";
+  dmFile = null; $("dm-file").value = ""; $("dm-video-note").checked = false; $("dm-file-msg").textContent = "Файл убран";
 };
 $("btn-dm").onclick = withSpin($("btn-dm"), async function(){
   const body = {text: $("dm-text").value};
@@ -1887,7 +1892,7 @@ $("btn-dm").onclick = withSpin($("btn-dm"), async function(){
   $("dm-msg").textContent = r.status === 200
     ? (DM_VIA_TEXT[r.data.via] || "Отправлено")
     : ("Ошибка: " + (r.data.error || r.status));
-  if (r.status === 200) { toast("Сообщение отправлено", "ok"); $("dm-text").value = ""; dmFile = null; $("dm-file").value = ""; $("dm-file-msg").textContent = ""; }
+  if (r.status === 200) { toast("Сообщение отправлено", "ok"); $("dm-text").value = ""; dmFile = null; $("dm-file").value = ""; $("dm-video-note").checked = false; $("dm-file-msg").textContent = ""; }
 });
 $("btn-gift").onclick = withSpin($("btn-gift"), async function(){
   const body = {amount: parseInt($("gift-amount").value || "0", 10), period_seconds: parseInt($("gift-seconds").value || "0", 10)};
@@ -5879,14 +5884,19 @@ function renderSupPager(){
   if (next) next.onclick = function(){ openTopic(supPage + 1); };
 }
 /* Медиа в истории темы: фото — картинкой через /media, видео и аудио —
-   встроенными плеерами, файл — ссылкой на скачивание; подпись — текст
-   сообщения как раньше. */
+   встроенными плеерами, голосовое — аудиоплеером, GIF — зацикленным
+   видео, кружок — круглым видео, стикер — картинкой, файл — ссылкой
+   на скачивание; подпись — текст сообщения как раньше. */
 function supMsgMedia(m){
   if (!m.file_id) return "";
   const url = API + "/media/" + encodeURIComponent(m.file_id);
   if (m.file_type === "photo") return '<br><a href="' + url + '" target="_blank"><img src="' + url + '" style="max-width:320px;display:block;margin-top:4px"></a>';
   if (m.file_type === "video") return '<br><video src="' + url + '" controls preload="metadata" style="max-width:320px;display:block;margin-top:4px"></video>';
   if (m.file_type === "audio") return '<br><audio src="' + url + '" controls preload="metadata" style="max-width:320px;display:block;margin-top:4px"></audio>';
+  if (m.file_type === "voice") return '<br><audio src="' + url + '" controls preload="metadata" style="max-width:320px;display:block;margin-top:4px"></audio>';
+  if (m.file_type === "animation") return '<br><video src="' + url + '" autoplay loop muted playsinline controls preload="metadata" style="max-width:320px;display:block;margin-top:4px"></video>';
+  if (m.file_type === "video_note") return '<br><video src="' + url + '" autoplay loop muted playsinline preload="metadata" onclick="this.paused?this.play():this.pause()" title="Видеосообщение — нажмите, чтобы приостановить" style="width:240px;height:240px;object-fit:cover;border-radius:50%;display:block;margin-top:4px"></video>';
+  if (m.file_type === "sticker") return '<br><img src="' + url + '" style="max-width:160px;display:block;margin-top:4px">';
   const label = m.file_type === "document" ? "📎 Файл" : "📎 Вложение";
   return '<br><a href="' + url + '" target="_blank">' + label + "</a>";
 }
@@ -5895,11 +5905,12 @@ let supFile = null;
 $("sup-file").onchange = async function(){
   const f = $("sup-file").files && $("sup-file").files[0];
   if (!f) return;
-  supFile = await uploadMediaFile(f, $("sup-file-msg"));
-  if (!supFile) $("sup-file").value = "";
+  if (!f.type || !f.type.startsWith("video/")) $("sup-video-note").checked = false;
+  supFile = await uploadMediaFile(f, $("sup-file-msg"), $("sup-video-note").checked ? "video_note" : null);
+  if (!supFile) { $("sup-file").value = ""; $("sup-video-note").checked = false; }
 };
 $("btn-sup-file-del").onclick = function(){
-  supFile = null; $("sup-file").value = ""; $("sup-file-msg").textContent = "Файл убран";
+  supFile = null; $("sup-file").value = ""; $("sup-video-note").checked = false; $("sup-file-msg").textContent = "Файл убран";
 };
 $("btn-sup-reply").onclick = withSpin($("btn-sup-reply"), async function(){
   const id = $("sup-user").value;
@@ -5908,7 +5919,7 @@ $("btn-sup-reply").onclick = withSpin($("btn-sup-reply"), async function(){
   const r = await api("/support/topics/" + id + "/reply", {method: "POST", headers: {"X-CSRF-Token": csrf()},
     body: JSON.stringify(body)});
   $("sup-msg").textContent = r.status === 200 ? ("Отправлено (" + (r.data.delivered_via || "?") + ")" + (r.data.reopened ? " · обращение переоткрыто" : "")) : ("Ошибка: " + (r.data.error || r.status));
-  if (r.status === 200) { $("sup-text").value = ""; supFile = null; $("sup-file").value = ""; $("sup-file-msg").textContent = ""; toast("Ответ отправлен", "ok"); openTopic(); loadTopics(); }
+  if (r.status === 200) { $("sup-text").value = ""; supFile = null; $("sup-file").value = ""; $("sup-video-note").checked = false; $("sup-file-msg").textContent = ""; toast("Ответ отправлен", "ok"); openTopic(); loadTopics(); }
 });
 $("btn-sup-close").onclick = withSpin($("btn-sup-close"), async function(){
   const id = $("sup-user").value;

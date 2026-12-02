@@ -439,11 +439,13 @@ async def user_activity_export(request):
 
 async def _send_media(bot, *, chat_id, file_id, file_type, caption=None,
                       thread_id=None, parse_mode=None):
-    """Фото/видео/аудио/документ по file_id (file_id — из POST /media/upload).
+    """Фото/видео/аудио/документ/голосовое/GIF/кружок/стикер по file_id
+    (file_id — из POST /media/upload).
     Близнец такого же хелпера в admin_infra.py (ответы в теме) — держим
     оба, чтобы не тянуть кросс-импорт между модулями админки в тестах.
-    Подпись — у всех типов, кроме стикера (его здесь нет: webp уходит
-    как фото)."""
+    Подпись — у всех типов, кроме video_note и sticker: их send_*
+    подписи не принимают, caption для них сюда не передаётся —
+    текст шлёт отдельным сообщением вызывающая сторона."""
     kw = {}
     if thread_id is not None:
         kw["message_thread_id"] = thread_id
@@ -457,6 +459,21 @@ async def _send_media(bot, *, chat_id, file_id, file_type, caption=None,
         return await bot.send_video(chat_id=chat_id, video=file_id, **kw)
     if file_type == "audio":
         return await bot.send_audio(chat_id=chat_id, audio=file_id, **kw)
+    if file_type == "voice":
+        return await bot.send_voice(chat_id=chat_id, voice=file_id, **kw)
+    if file_type == "animation":
+        return await bot.send_animation(chat_id=chat_id, animation=file_id,
+                                      **kw)
+    if file_type in ("video_note", "sticker"):
+        # Без подписи и parse_mode — только тред, если он есть.
+        kw2 = {}
+        if thread_id is not None:
+            kw2["message_thread_id"] = thread_id
+        if file_type == "video_note":
+            return await bot.send_video_note(chat_id=chat_id,
+                                             video_note=file_id, **kw2)
+        return await bot.send_sticker(chat_id=chat_id, sticker=file_id,
+                                      **kw2)
     return await bot.send_document(chat_id=chat_id, document=file_id, **kw)
 
 
@@ -473,10 +490,13 @@ async def user_dm(request):
     - Группы поддержки нет (темы нет): человеку — в основной бот с шапкой,
       без footer (main_plain).
     Медиа (file_id из POST /media/upload, file_type
-    photo/document/video/audio, подпись — text) идёт теми же тремя
+    photo/document/video/audio/voice/video_note/animation/sticker,
+    подпись — text) идёт теми же тремя
     путями: в тему — сырым, человеку — с подписью + footer как в
     deliver_admin_message (copy с новой подписью ≤1024, иначе медиа
     как есть + footer отдельным сообщением).
+    У video_note и стикера подписи нет: медиа, потом текст отдельным
+    сообщением (в теме — текст следом, в личку — текст + footer).
     Отклонение от ТГ (сознательное): send_log — best-effort, как в
     promo_give: падение лог-канала не маскирует успешную доставку ошибкой
     (в deliver_admin_message send_log внутри общего try).
@@ -499,7 +519,8 @@ async def user_dm(request):
         if not isinstance(file_id, str) or not file_id.strip():
             return web.json_response({"error": "bad_file_id"}, status=400)
         file_id = file_id.strip()
-        if file_type not in ("photo", "document", "video", "audio"):
+        if file_type not in ("photo", "document", "video", "audio",
+                             "voice", "video_note", "animation", "sticker"):
             return web.json_response({"error": "bad_file_type"}, status=400)
     elif not text:
         return web.json_response({"error": "empty_text"}, status=400)
@@ -510,9 +531,12 @@ async def user_dm(request):
     import core.database as db
     from config import load_config
     from core.admin_dm import _footer, ensure_user_topic
+    no_caption = file_type in ("video_note", "sticker")
     if is_media:
         label = ({"photo": "🖼 фото", "video": "🎥 видео",
-                  "audio": "🎵 аудио"}.get(file_type)
+                  "audio": "🎵 аудио", "voice": "🎤 голосовое",
+                  "video_note": "⭕ видеосообщение",
+                  "animation": "🎞 GIF", "sticker": "🙂 стикер"}.get(file_type)
                  or f"📎 {escape(file_name) or 'файл'}")
         log_preview = label if not text else f"{label}: {escape(text[:100])}"
     else:
@@ -528,9 +552,19 @@ async def user_dm(request):
         if has_dialog and topic:
             topic_id, gid = topic
             if is_media:
-                await _send_media(bot, chat_id=gid, file_id=file_id,
-                                  file_type=file_type, caption=text or None,
-                                  thread_id=topic_id)
+                if no_caption:
+                    await _send_media(bot, chat_id=gid, file_id=file_id,
+                                      file_type=file_type,
+                                      thread_id=topic_id)
+                    if text:
+                        await bot.send_message(
+                            chat_id=gid, message_thread_id=topic_id,
+                            text=text)
+                else:
+                    await _send_media(bot, chat_id=gid, file_id=file_id,
+                                      file_type=file_type,
+                                      caption=text or None,
+                                      thread_id=topic_id)
             else:
                 await bot.send_message(
                     chat_id=gid, message_thread_id=topic_id, text=text)
@@ -542,7 +576,13 @@ async def user_dm(request):
             if is_media:
                 caption_html = ((escape(text) + footer) if text
                                 else footer.strip())
-                if len(caption_html) <= 1024:
+                if no_caption:
+                    await _send_media(bot, chat_id=tg_id, file_id=file_id,
+                                      file_type=file_type)
+                    await bot.send_message(chat_id=tg_id,
+                                           text=caption_html,
+                                           parse_mode="HTML")
+                elif len(caption_html) <= 1024:
                     await _send_media(bot, chat_id=tg_id, file_id=file_id,
                                       file_type=file_type,
                                       caption=caption_html,
@@ -554,9 +594,19 @@ async def user_dm(request):
                                       parse_mode="HTML")
                     await bot.send_message(chat_id=tg_id, text=footer,
                                            parse_mode="HTML")
-                await _send_media(bot, chat_id=gid, file_id=file_id,
-                                  file_type=file_type, caption=text or None,
-                                  thread_id=topic_id)
+                if no_caption:
+                    await _send_media(bot, chat_id=gid, file_id=file_id,
+                                      file_type=file_type,
+                                      thread_id=topic_id)
+                    if text:
+                        await bot.send_message(
+                            chat_id=gid, message_thread_id=topic_id,
+                            text=text)
+                else:
+                    await _send_media(bot, chat_id=gid, file_id=file_id,
+                                      file_type=file_type,
+                                      caption=text or None,
+                                      thread_id=topic_id)
             else:
                 await bot.send_message(
                     chat_id=tg_id,
@@ -570,8 +620,15 @@ async def user_dm(request):
             via = "main"
         else:
             if is_media:
-                await _send_media(bot, chat_id=tg_id, file_id=file_id,
-                                  file_type=file_type, caption=text or None)
+                if no_caption:
+                    await _send_media(bot, chat_id=tg_id, file_id=file_id,
+                                      file_type=file_type)
+                    if text:
+                        await bot.send_message(chat_id=tg_id, text=text)
+                else:
+                    await _send_media(bot, chat_id=tg_id, file_id=file_id,
+                                      file_type=file_type,
+                                      caption=text or None)
             else:
                 await bot.send_message(
                     chat_id=tg_id,
