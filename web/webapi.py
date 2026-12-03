@@ -1660,15 +1660,22 @@ def build_app():
         trial = int(cfg.get("paid_trial_period") or 0)
         tariffs = await list_tariffs(only_active=True)
         out_tariffs = []
+        # База выгоды — самый короткий тариф, как в _tariff_extras
+        # (handlers/user.py) и в renew_options: первый по sort_order
+        # коротким может не быть, и тогда «выгода» считается не от того.
+        per_months = [(int(price) / (int(period) / 2592000)
+                       if period else None)
+                      for _id, _name, period, price, _a, _s in tariffs]
         base = None
-        for _id, _name, period, price, _a, _s in tariffs:
-            per_month = (int(price) / (int(period) / 2592000)
-                         if period else None)
-            if base is None and per_month:
-                base = per_month
+        for (_id, _name, period, _price, _a, _s), per_month in zip(
+                tariffs, per_months):
+            if per_month and (base is None or period < base[0]):
+                base = (period, per_month)
+        for (_id, _name, period, price, _a, _s), per_month in zip(
+                tariffs, per_months):
             saving = None
-            if base and per_month and per_month < base * 0.97:
-                saving = round((1 - per_month / base) * 100)
+            if base and per_month and per_month < base[1] * 0.97:
+                saving = round((1 - per_month / base[1]) * 100)
             out_tariffs.append({
                 "id": _id, "period": fmt_duration(period),
                 "price": int(price),
