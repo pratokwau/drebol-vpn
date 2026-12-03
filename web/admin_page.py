@@ -1127,6 +1127,7 @@ function toast(msg, kind){
 }
 function show(id, on){ $(id).classList.toggle("hidden", !on); }
 function showSection(name){
+  stopMediaRecsForSection(name);
   document.querySelectorAll(".page").forEach(function(p){ p.classList.add("hidden"); });
   const sec = $("sec-" + name);
   if (sec) sec.classList.remove("hidden");
@@ -1894,6 +1895,38 @@ const VOICE_MAX_MS = 10 * 60 * 1000;
    старт одного молча останавливает другой без загрузки его записи,
    чтобы в отправку не попал файл, который админ уже не записывает. */
 const mediaRecs = {};
+/* Рекордер живёт только в своём разделе: dm — в «Пользователи»,
+   sup — в «Поддержка». При уходе в другой раздел чужая запись молча
+   гасится без загрузки, чтобы микрофон/камера не оставались живыми
+   и недописанное голосовое не цеплялось к следующему сообщению. */
+const MEDIA_REC_SECTIONS = {dm: "users", sup: "support"};
+function stopMediaRecsForSection(name){
+  Object.keys(mediaRecs).forEach(function(prefix){
+    if (MEDIA_REC_SECTIONS[prefix] && MEDIA_REC_SECTIONS[prefix] !== name) {
+      const r = mediaRecs[prefix];
+      if (r.voice) { r.voice.stop(true); r.voice.clearPreview(); }
+      if (r.videoNote) { r.videoNote.stop(true); r.videoNote.clearPreview(); }
+    }
+  });
+}
+/* Уход со страницы: молча остановить все рекордеры и отпустить
+   микрофон/камеру, не дожидаясь асинхронного onstop. */
+function stopAllMediaRecs(){
+  Object.keys(mediaRecs).forEach(function(prefix){
+    const r = mediaRecs[prefix];
+    if (r.voice) { r.voice.release(); r.voice.clearPreview(); }
+    if (r.videoNote) { r.videoNote.release(); r.videoNote.clearPreview(); }
+  });
+}
+window.addEventListener("pagehide", stopAllMediaRecs);
+/* Идёт ли запись (или её запуск) в карточке префикса — guard отправки:
+   сообщение без голосового/кружка ушло бы, а запись потом молча
+   прицепилась бы к следующему. */
+function isPrefixRecording(prefix){
+  const r = mediaRecs[prefix];
+  if (!r) return false;
+  return !!((r.voice && r.voice.isRecording()) || (r.videoNote && r.videoNote.isRecording()));
+}
 function pickVoiceMime(){
   if (typeof MediaRecorder === "undefined") return null;
   for (let i = 0; i < VOICE_MIME_TYPES.length; i++) {
@@ -1909,7 +1942,7 @@ function makeVoiceRecorder(prefix, setFile){
   const btn = $("btn-" + prefix + "-voice");
   const msgEl = $(prefix + "-voice-msg");
   const preview = $(prefix + "-voice-preview");
-  let rec = null, chunks = [], timer = null, startedAt = 0, stream = null, blobUrl = null, mime = null, suppressNext = false;
+  let rec = null, chunks = [], timer = null, startedAt = 0, stream = null, blobUrl = null, mime = null, suppressNext = false, starting = false, cancelPending = false;
   function clearPreview(){
     if (blobUrl) { try { URL.revokeObjectURL(blobUrl); } catch(e) {} blobUrl = null; }
     preview.removeAttribute("src");
@@ -1926,16 +1959,33 @@ function makeVoiceRecorder(prefix, setFile){
     const peer = mediaRecs[prefix] && mediaRecs[prefix].videoNote;
     if (peer) { peer.stop(true); peer.clearPreview(); }
   }
+  /* Отмена запуска: ставится из stop()/release(), пока идёт getUserMedia;
+     продолжение start() после await видит флаг и выходит без записи. */
+  function startFailed(msg){
+    starting = false;
+    btn.disabled = false;
+    if (msg) msgEl.textContent = msg;
+  }
   async function start(){
-    if (rec) return;
+    if (rec || starting) return;
+    starting = true;
+    btn.disabled = true;
+    btn.textContent = "⏳ Запуск…";
     stopPeer();
     const m = pickVoiceMime();
-    if (m === null) { msgEl.textContent = "Запись голосовых не поддерживается этим браузером"; return; }
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { msgEl.textContent = "Микрофон недоступен — откройте админку по HTTPS"; return; }
+    if (m === null) { startFailed("Запись голосовых не поддерживается этим браузером"); return; }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { startFailed("Микрофон недоступен — откройте админку по HTTPS"); return; }
     try {
       stream = await navigator.mediaDevices.getUserMedia({audio: true});
     } catch(e) {
-      msgEl.textContent = "Нет доступа к микрофону — разрешите доступ в браузере";
+      startFailed("Нет доступа к микрофону — разрешите доступ в браузере");
+      return;
+    }
+    if (cancelPending) {
+      cancelPending = false;
+      stopTracks();
+      startFailed();
+      resetBtn();
       return;
     }
     mime = m;
@@ -1944,11 +1994,14 @@ function makeVoiceRecorder(prefix, setFile){
       rec = mime ? new MediaRecorder(stream, {mimeType: mime}) : new MediaRecorder(stream);
     } catch(e) {
       stopTracks();
-      msgEl.textContent = "Не удалось начать запись";
+      startFailed("Не удалось начать запись");
       return;
     }
     rec.ondataavailable = function(e){ if (e.data && e.data.size) chunks.push(e.data); };
     rec.onstop = async function(){
+      /* Поколение файла на момент остановки этой записи: загрузка ниже
+         асинхронна, а файл за это время могли заменить. */
+      const stopGen = (rec && rec._stopGen != null) ? rec._stopGen : (mediaRecs[prefix].gen || 0);
       if (timer) { clearInterval(timer); timer = null; }
       stopTracks();
       resetBtn();
@@ -1968,9 +2021,14 @@ function makeVoiceRecorder(prefix, setFile){
       preview.classList.remove("hidden");
       const up = await uploadMediaFile(file, msgEl, null);
       if (!up) { clearPreview(); return; }
+      /* Пока шла загрузка, файл могли заменить (новая запись или выбор
+         файла с диска) — устаревшая загрузка не подменяет свежий файл. */
+      if (stopGen !== (mediaRecs[prefix].gen || 0)) { clearPreview(); return; }
       setFile(up);
     };
     rec.start();
+    starting = false;
+    btn.disabled = false;
     startedAt = Date.now();
     btn.textContent = "⏹ Стоп (0:00)";
     msgEl.textContent = "Идёт запись…";
@@ -1979,6 +2037,7 @@ function makeVoiceRecorder(prefix, setFile){
     $(prefix + "-file").value = "";
     $(prefix + "-video-note").checked = false;
     $(prefix + "-file-msg").textContent = "";
+    mediaRecs[prefix].gen = (mediaRecs[prefix].gen || 0) + 1;
     setFile(null);
     timer = setInterval(function(){
       const el = Date.now() - startedAt;
@@ -1987,16 +2046,36 @@ function makeVoiceRecorder(prefix, setFile){
     }, 500);
   }
   function stop(silent){
+    if (starting) { cancelPending = true; return; }
     if (rec && rec.state !== "inactive") {
+      rec._stopGen = mediaRecs[prefix].gen || 0;
       if (silent) suppressNext = true;
       try { rec.stop(); } catch(e) { suppressNext = false; }
     }
   }
-  btn.onclick = function(){ if (rec) stop(); else start(); };
+  /* Молчаливая остановка с синхронным отпусканием треков — для ухода
+     со страницы: асинхронный onstop может не успеть до выгрузки. */
+  function release(){
+    if (starting) cancelPending = true;
+    if (rec && rec.state !== "inactive") {
+      suppressNext = true;
+      try { rec.stop(); } catch(e) {}
+    }
+    if (timer) { clearInterval(timer); timer = null; }
+    stopTracks();
+    starting = false;
+    resetBtn();
+  }
+  function bumpGen(){
+    mediaRecs[prefix].gen = (mediaRecs[prefix].gen || 0) + 1;
+  }
+  btn.onclick = function(){ if (rec) stop(); else if (starting) stop(); else start(); };
   mediaRecs[prefix] = mediaRecs[prefix] || {};
-  mediaRecs[prefix].voice = {stop: stop, clearPreview: clearPreview};
+  mediaRecs[prefix].gen = mediaRecs[prefix].gen || 0;
+  const api = {stop: stop, clearPreview: clearPreview, isRecording: function(){ return !!rec || starting; }, release: release, bumpGen: bumpGen};
+  mediaRecs[prefix].voice = api;
   if (pickVoiceMime() === null) btn.style.display = "none";
-  return {stop: stop, clearPreview: clearPreview, isRecording: function(){ return !!rec; }};
+  return api;
 }
 /* Запись видео-кружка из браузера (MediaRecorder) — для DM и ответа в теме.
    Safari пишет video/mp4 (H.264/AAC) с 14.1, Chrome 130+ — тоже mp4;
@@ -2019,7 +2098,7 @@ function makeVideoNoteRecorder(prefix, setFile){
   const btn = $("btn-" + prefix + "-videonote");
   const msgEl = $(prefix + "-videonote-msg");
   const preview = $(prefix + "-videonote-preview");
-  let rec = null, chunks = [], timer = null, startedAt = 0, stream = null, blobUrl = null, mime = null, suppressNext = false;
+  let rec = null, chunks = [], timer = null, startedAt = 0, stream = null, blobUrl = null, mime = null, suppressNext = false, starting = false, cancelPending = false;
   function clearPreview(){
     if (blobUrl) { try { URL.revokeObjectURL(blobUrl); } catch(e) {} blobUrl = null; }
     try { preview.pause(); } catch(e) {}
@@ -2038,17 +2117,34 @@ function makeVideoNoteRecorder(prefix, setFile){
     const peer = mediaRecs[prefix] && mediaRecs[prefix].voice;
     if (peer) { peer.stop(true); peer.clearPreview(); }
   }
+  /* Отмена запуска: ставится из stop()/release(), пока идёт getUserMedia;
+     продолжение start() после await видит флаг и выходит без записи. */
+  function startFailed(msg){
+    starting = false;
+    btn.disabled = false;
+    if (msg) msgEl.textContent = msg;
+  }
   async function start(){
-    if (rec) return;
+    if (rec || starting) return;
+    starting = true;
+    btn.disabled = true;
+    btn.textContent = "⏳ Запуск…";
     stopPeer();
     const m = pickVideoNoteMime();
-    if (m === null) { msgEl.textContent = "Запись кружка не поддерживается этим браузером"; return; }
-    if (!m) { msgEl.textContent = "Этот браузер не пишет видео в mp4 — кружок можно только загрузить файлом (.mp4, до 60 с)"; return; }
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { msgEl.textContent = "Камера недоступна — откройте админку по HTTPS"; return; }
+    if (m === null) { startFailed("Запись кружка не поддерживается этим браузером"); return; }
+    if (!m) { startFailed("Этот браузер не пишет видео в mp4 — кружок можно только загрузить файлом (.mp4, до 60 с)"); return; }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { startFailed("Камера недоступна — откройте админку по HTTPS"); return; }
     try {
       stream = await navigator.mediaDevices.getUserMedia({audio: true, video: {width: {ideal: 480}, height: {ideal: 480}, aspectRatio: 1, facingMode: "user"}});
     } catch(e) {
-      msgEl.textContent = "Нет доступа к камере — разрешите доступ в браузере";
+      startFailed("Нет доступа к камере — разрешите доступ в браузере");
+      return;
+    }
+    if (cancelPending) {
+      cancelPending = false;
+      stopTracks();
+      startFailed();
+      resetBtn();
       return;
     }
     mime = m;
@@ -2057,11 +2153,14 @@ function makeVideoNoteRecorder(prefix, setFile){
       rec = new MediaRecorder(stream, {mimeType: mime, videoBitsPerSecond: 1000000, audioBitsPerSecond: 64000});
     } catch(e) {
       stopTracks();
-      msgEl.textContent = "Не удалось начать запись";
+      startFailed("Не удалось начать запись");
       return;
     }
     rec.ondataavailable = function(e){ if (e.data && e.data.size) chunks.push(e.data); };
     rec.onstop = async function(){
+      /* Поколение файла на момент остановки этой записи: загрузка ниже
+         асинхронна, а файл за это время могли заменить. */
+      const stopGen = (rec && rec._stopGen != null) ? rec._stopGen : (mediaRecs[prefix].gen || 0);
       if (timer) { clearInterval(timer); timer = null; }
       stopTracks();
       resetBtn();
@@ -2081,10 +2180,15 @@ function makeVideoNoteRecorder(prefix, setFile){
       try { preview.play(); } catch(e) {}
       const up = await uploadMediaFile(file, msgEl, "video_note");
       if (!up) { clearPreview(); return; }
+      /* Пока шла загрузка, файл могли заменить (новая запись или выбор
+         файла с диска) — устаревшая загрузка не подменяет свежий файл. */
+      if (stopGen !== (mediaRecs[prefix].gen || 0)) { clearPreview(); return; }
       $(prefix + "-video-note").checked = true;
       setFile(up);
     };
     rec.start();
+    starting = false;
+    btn.disabled = false;
     startedAt = Date.now();
     btn.textContent = "⏹ Стоп (0:00)";
     msgEl.textContent = "Идёт запись кружка…";
@@ -2096,6 +2200,7 @@ function makeVideoNoteRecorder(prefix, setFile){
     // чтобы после стопа в отправку ушёл именно кружок.
     $(prefix + "-file").value = "";
     $(prefix + "-file-msg").textContent = "";
+    mediaRecs[prefix].gen = (mediaRecs[prefix].gen || 0) + 1;
     setFile(null);
     timer = setInterval(function(){
       const el = Date.now() - startedAt;
@@ -2104,16 +2209,36 @@ function makeVideoNoteRecorder(prefix, setFile){
     }, 500);
   }
   function stop(silent){
+    if (starting) { cancelPending = true; return; }
     if (rec && rec.state !== "inactive") {
+      rec._stopGen = mediaRecs[prefix].gen || 0;
       if (silent) suppressNext = true;
       try { rec.stop(); } catch(e) { suppressNext = false; }
     }
   }
-  btn.onclick = function(){ if (rec) stop(); else start(); };
+  /* Молчаливая остановка с синхронным отпусканием треков — для ухода
+     со страницы: асинхронный onstop может не успеть до выгрузки. */
+  function release(){
+    if (starting) cancelPending = true;
+    if (rec && rec.state !== "inactive") {
+      suppressNext = true;
+      try { rec.stop(); } catch(e) {}
+    }
+    if (timer) { clearInterval(timer); timer = null; }
+    stopTracks();
+    starting = false;
+    resetBtn();
+  }
+  function bumpGen(){
+    mediaRecs[prefix].gen = (mediaRecs[prefix].gen || 0) + 1;
+  }
+  btn.onclick = function(){ if (rec) stop(); else if (starting) stop(); else start(); };
   mediaRecs[prefix] = mediaRecs[prefix] || {};
-  mediaRecs[prefix].videoNote = {stop: stop, clearPreview: clearPreview};
+  mediaRecs[prefix].gen = mediaRecs[prefix].gen || 0;
+  const api = {stop: stop, clearPreview: clearPreview, isRecording: function(){ return !!rec || starting; }, release: release, bumpGen: bumpGen};
+  mediaRecs[prefix].videoNote = api;
   if (!pickVideoNoteMime()) btn.style.display = "none";
-  return {stop: stop, clearPreview: clearPreview, isRecording: function(){ return !!rec; }};
+  return api;
 }
 let dmFile = null;
 const dmVoice = makeVoiceRecorder("dm", function(f){ dmFile = f; });
@@ -2123,6 +2248,7 @@ $("dm-file").onchange = async function(){
   if (!f) return;
   dmVoice.stop(true); dmVoice.clearPreview();
   dmVideoNote.stop(true); dmVideoNote.clearPreview();
+  dmVoice.bumpGen(); dmVideoNote.bumpGen();
   if (!f.type || !f.type.startsWith("video/")) $("dm-video-note").checked = false;
   dmFile = await uploadMediaFile(f, $("dm-file-msg"), $("dm-video-note").checked ? "video_note" : null);
   if (!dmFile) { $("dm-file").value = ""; $("dm-video-note").checked = false; }
@@ -2130,9 +2256,11 @@ $("dm-file").onchange = async function(){
 $("btn-dm-file-del").onclick = function(){
   dmVoice.stop(true); dmVoice.clearPreview();
   dmVideoNote.stop(true); dmVideoNote.clearPreview();
+  dmVoice.bumpGen(); dmVideoNote.bumpGen();
   dmFile = null; $("dm-file").value = ""; $("dm-video-note").checked = false; $("dm-file-msg").textContent = "Файл убран";
 };
 $("btn-dm").onclick = withSpin($("btn-dm"), async function(){
+  if (isPrefixRecording("dm")) { $("dm-msg").textContent = "Сначала остановите запись — голосовое или кружок ещё пишется"; return; }
   const body = {text: $("dm-text").value};
   if (dmFile) { body.file_id = dmFile.file_id; body.file_type = dmFile.file_type; body.file_name = dmFile.file_name; }
   const r = await api("/users/" + $("dm-id").value + "/dm",
@@ -6169,6 +6297,7 @@ $("sup-file").onchange = async function(){
   if (!f) return;
   supVoice.stop(true); supVoice.clearPreview();
   supVideoNote.stop(true); supVideoNote.clearPreview();
+  supVoice.bumpGen(); supVideoNote.bumpGen();
   if (!f.type || !f.type.startsWith("video/")) $("sup-video-note").checked = false;
   supFile = await uploadMediaFile(f, $("sup-file-msg"), $("sup-video-note").checked ? "video_note" : null);
   if (!supFile) { $("sup-file").value = ""; $("sup-video-note").checked = false; }
@@ -6176,9 +6305,11 @@ $("sup-file").onchange = async function(){
 $("btn-sup-file-del").onclick = function(){
   supVoice.stop(true); supVoice.clearPreview();
   supVideoNote.stop(true); supVideoNote.clearPreview();
+  supVoice.bumpGen(); supVideoNote.bumpGen();
   supFile = null; $("sup-file").value = ""; $("sup-video-note").checked = false; $("sup-file-msg").textContent = "Файл убран";
 };
 $("btn-sup-reply").onclick = withSpin($("btn-sup-reply"), async function(){
+  if (isPrefixRecording("sup")) { $("sup-msg").textContent = "Сначала остановите запись — голосовое или кружок ещё пишется"; return; }
   const id = $("sup-user").value;
   const body = {text: $("sup-text").value, close: $("sup-close").checked};
   if (supFile) { body.file_id = supFile.file_id; body.file_type = supFile.file_type; body.file_name = supFile.file_name; }
