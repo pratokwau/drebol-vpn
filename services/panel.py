@@ -472,6 +472,33 @@ def _used_bytes(user: dict) -> int:
         return 0
 
 
+async def panel_users_alive() -> tuple:
+    """Жива ли панель для списка пользователей.
+
+    Зеркало веб-пробы _panel_users_alive (web/admin_api.py, проход 111):
+    services.remnawave.all_users() глотает ошибку панели и возвращает
+    [], поэтому count_panel_clients()/get_online_emails() не отличают
+    «панель недоступна» от «в панели никого нет» и отдают успех с нулями.
+    Проба — тот же запрос, что первым делает all_users(): одна страница
+    пользователей; ok True — панель жива (даже если клиентов 0),
+    иначе недоступна. Ошибка — короткая первая строка, без секретов:
+    наружу она идёт только в админские экраны ТГ.
+    """
+    try:
+        import services.remnawave as rw
+        res = await rw.users_page(0, 1)
+    except Exception as ex:
+        logging.exception("панель: panel users probe: %s", ex)
+        return False, "probe_failed"
+    if isinstance(res, dict) and res.get("ok"):
+        return True, None
+    err = ""
+    if isinstance(res, dict):
+        err = str(res.get("error") or "")
+    err = (err.splitlines() or [""])[0][:120].strip()
+    return False, err or "panel_failed"
+
+
 async def count_panel_clients() -> dict:
     import services.remnawave as rw
     users = await rw.all_users()
@@ -481,6 +508,14 @@ async def count_panel_clients() -> dict:
     # записей в базе бота у них нет и быть не должно — в сверку не идут.
     service = sum(1 for n in names if n.startswith("bridge-"))
     total = len(names)
+    if not total:
+        # all_users() при отказе панели возвращает [] — ноль неотличим
+        # от «в панели никого нет», и «Статистика» врёт про расхождение.
+        # Проба (зеркало веб-пробы прохода 111): живая, но пустая панель
+        # ноль и показывает, недоступная — success False.
+        alive, err = await panel_users_alive()
+        if not alive:
+            return {"success": False, "error": err or "panel_failed"}
     return {"success": True, "total": total, "paid": paid,
             "other": total - paid - service, "service": service}
 
@@ -506,6 +541,13 @@ async def get_online_emails(window_seconds: int = 180) -> dict:
     from datetime import timezone, timedelta
     users = await rw.all_users()
     if not users:
+        # Тот же ноль-обман, что в count_panel_clients: при отказе панели
+        # all_users() возвращает [] — проба отличает мёртвую панель от
+        # пустой, иначе «Логи», «Кто онлайн» и утренняя сводка врут про
+        # ноль онлайна.
+        alive, err = await panel_users_alive()
+        if not alive:
+            return {"ok": False, "error": err or "panel_failed"}
         return {"ok": True, "emails": []}
     edge = datetime.now(timezone.utc) - timedelta(seconds=window_seconds)
     online = [u.get("username") for u in users
