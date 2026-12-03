@@ -62,15 +62,9 @@ def _real_schedule_restart() -> None:
         asyncio.get_event_loop().create_task(_bye())
 
 
-# Хук планировщика рестарта: тесты подменяют его стабом, чтобы не убить
-# тестовый процесс (см. set_restart_scheduler).
+# Планировщик рестарта: тесты подменяют _schedule_restart_fn
+# напрямую, чтобы не убить тестовый процесс.
 _schedule_restart_fn = _real_schedule_restart
-
-
-def set_restart_scheduler(fn) -> None:
-    """Подменить планировщик рестарта (тесты) или вернуть настоящий."""
-    global _schedule_restart_fn
-    _schedule_restart_fn = fn or _real_schedule_restart
 
 
 def _scrub(text: str) -> str:
@@ -1339,6 +1333,11 @@ async def links_patch(request):
     actor, err = await _require_mutation(request)
     if err is not None:
         return err
+    # Основные ссылки — только Mark (паритет с ТГ): адреса панели,
+    # сайта и подписок, видные пользователям.
+    mark_err = _mark_only(actor)
+    if mark_err is not None:
+        return mark_err
     body = await _json_body(request)
     clean = {}
     for key in _LINKS_URL_KEYS + _LINKS_DOMAIN_KEYS:
@@ -1373,6 +1372,10 @@ async def links_reset(request):
     actor, err = await _require_mutation(request)
     if err is not None:
         return err
+    # Сброс ссылок — только Mark (паритет с ТГ): стирает все правки.
+    mark_err = _mark_only(actor)
+    if mark_err is not None:
+        return mark_err
     body = await _json_body(request)
     token = str(body.get("confirm_token") or "")
     if not token:
@@ -4698,6 +4701,10 @@ async def site_texts_patch(request):
     actor, err = await _require_mutation(request)
     if err is not None:
         return err
+    # Тексты сайта — только Mark (паритет с ТГ): публичный контент.
+    mark_err = _mark_only(actor)
+    if mark_err is not None:
+        return mark_err
     body = await _json_body(request)
     field = str(body.get("field") or "")
     text = body.get("text")
@@ -4720,6 +4727,10 @@ async def site_texts_reset(request):
     actor, err = await _require_mutation(request)
     if err is not None:
         return err
+    # Сброс текстов — только Mark (паритет с ТГ): стирает весь кастом.
+    mark_err = _mark_only(actor)
+    if mark_err is not None:
+        return mark_err
     body = await _json_body(request)
     token = str(body.get("confirm_token") or "")
     if not token:
@@ -5669,6 +5680,12 @@ async def jobs_run_now(request):
     actor, err = await _require_mutation(request)
     if err is not None:
         return err
+    # Ручной запуск тиков — только Mark (паритет с ТГ: тики из меню
+    # запускает только ADMIN_ID): winback шлёт промо-волну, purge
+    # стирает записи журналов, check_expired меняет подписки.
+    mark_err = _mark_only(actor)
+    if mark_err is not None:
+        return mark_err
     body = await _json_body(request)
     job = str(body.get("job") or "")
     if job not in _JOB_TICKS:

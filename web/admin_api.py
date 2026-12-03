@@ -714,7 +714,12 @@ def _settings_snapshot() -> dict:
     out = {k: cfg.get(k) for k in SETTINGS_ALLOWLIST
            if k not in ("morning_sync", "netcheck")}
     out["morning_sync"] = get_morning_cfg()
-    out["netcheck"] = cfg.get("netcheck") or {}
+    # netcheck — только по _NETCHECK_KEYS: в словаре живёт и секрет
+    # cheburcheck_token (services/cheburcheck.py api_token), а снапшот
+    # отдаётся любому аккаунту muse. Токен клиенту не возвращается
+    # никогда (как в netcheck_get: только флаг probes_enabled).
+    _net = cfg.get("netcheck") or {}
+    out["netcheck"] = {k: _net.get(k) for k in _NETCHECK_KEYS}
     return out
 
 

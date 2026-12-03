@@ -502,6 +502,12 @@ async def payment_refund(request):
     actor, err = await _admin._require_mutation(request)
     if err is not None:
         return err
+    # Возврат — только Mark (паритет с ТГ: platega_refund лежит
+    # в админской ветке handlers/callbacks.py): реальные деньги
+    # с баланса мерчанта, плюс опциональный отзыв срока подписки.
+    # Проверка — до confirm-гейта и до любого обращения в Platega.
+    if actor["kind"] != "mark":
+        return web.json_response({"error": "mark_only"}, status=403)
     pid = _int_id(request.match_info.get("pid"))
     if pid is None:
         return web.json_response({"error": "bad_id"}, status=400)

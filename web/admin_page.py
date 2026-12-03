@@ -1262,12 +1262,23 @@ function withSpin(btn, fn){
     try { await fn(); } finally { btn.disabled = false; btn.textContent = old; }
   };
 }
+// Кто вошёл: true — Mark, false — аккаунт Muse. Ставится в refreshMe()
+// и используется честным UI: действия только для Mark для Muse неактивны
+// (бэкенд всё равно вернёт 403; это не защита, а подсказка в интерфейсе).
+let IS_MARK = false;
 async function refreshMe(){
   const r = await api("/me");
   if (r.status !== 200) { show("login-view", true); show("app-view", false); return false; }
   show("login-view", false); show("app-view", true);
-  $("who").textContent = r.data.actor === "mark" ? "Вошли как Mark (Telegram)" : "Вошли как Muse · " + (r.data.email || "");
-  show("muse-box", r.data.actor === "mark");
+  IS_MARK = r.data.actor === "mark";
+  $("who").textContent = IS_MARK ? "Вошли как Mark (Telegram)" : "Вошли как Muse · " + (r.data.email || "");
+  show("muse-box", IS_MARK);
+  // Действия только для Mark — неактивны для Muse.
+  const jobBtn = $("btn-job");
+  if (jobBtn) { jobBtn.disabled = !IS_MARK; jobBtn.title = IS_MARK ? "" : "Запуск заданий — только для Mark"; }
+  ["st-field", "st-text", "btn-st-save", "btn-st-reset"].forEach(function(id){
+    const el = $(id); if (el) { el.disabled = !IS_MARK; }
+  });
   return true;
 }
 /* --- Дашборд: графики рисуются руками, inline SVG, без внешних CDN --- */
@@ -3913,7 +3924,9 @@ async function openPaymentEditor(pid){
     h += '<div class="btnrow" style="margin-top:12px"><button id="ed-pay-check" class="ghost">🔍 Проверить в Platega</button></div>';
     h += '<div id="ed-pay-platega" style="margin-top:8px"></div>';
   }
-  if (p.status === "paid") {
+  // Возврат — только Mark (бэкенд: mark_only): чекбокс отзыва и
+  // проверка возврата — часть потока возврата, для Muse их нет.
+  if (p.status === "paid" && IS_MARK) {
     h += '<label><input id="ed-pay-revoke" type="checkbox"> отозвать подписку при возврате</label>';
     if (p.provider === "platega" && p.external_id) {
       h += '<div class="btnrow" style="margin-top:10px"><button id="ed-pay-refund-check" class="ghost">↩️ Проверить возврат</button></div>';
@@ -3989,7 +4002,7 @@ async function openPaymentEditor(pid){
       box.innerHTML = hh;
     });
   }
-  if (p.status === "paid") {
+  if (p.status === "paid" && IS_MARK) {
     $("drawer-foot").innerHTML = '<button class="danger" id="ed-pay-refund">Вернуть оплату</button>';
     $("ed-pay-refund").onclick = withSpin($("ed-pay-refund"), async function(){
       const body = {revoke: $("ed-pay-revoke").checked};
@@ -4989,12 +5002,14 @@ async function openLinksDrawer(){
   FIELDS.forEach(function(f){
     const k = f[0], val = eff(k);
     const shown = (k === "key_domain" || k === "sub_domain") && val && val.indexOf("://") < 0 ? "https://" + val : val;
-    h += '<label>' + f[1] + '<input id="ml-' + k + '" value="' + esc(val) + '" placeholder="' + esc(f[2]) + '"></label>';
+    h += '<label>' + f[1] + '<input id="ml-' + k + '"' + (IS_MARK ? "" : " disabled") + ' value="' + esc(val) + '" placeholder="' + esc(f[2]) + '"></label>';
     h += '<div class="sublink" style="margin:4px 0 10px"><span class="mono small">' + esc(shown || "—") + '</span>'
       + (shown ? '<button class="ghost" data-copy="' + esc(shown) + '">Копировать</button><a class="ghost btnlike" href="' + esc(shown) + '" target="_blank" rel="noopener">Открыть</a>' : "")
       + (ov[k] ? ' <span class="pill warn">правка</span>' : ' <span class="pill info">авто</span>') + "</div>";
   });
-  h += '<div class="btnrow"><button id="ml-save">Сохранить правки</button>' + (Object.keys(ov).length ? '<button id="ml-reset" class="ghost">🧹 Сбросить все правки</button>' : "") + '</div><div id="ml-out"></div>';
+  // Правки ссылок — только Mark (бэкенд: mark_only): для Muse поля
+  // и кнопки неактивны, просмотр остаётся.
+  h += '<div class="btnrow"><button id="ml-save"' + (IS_MARK ? "" : " disabled") + '>Сохранить правки</button>' + (Object.keys(ov).length ? '<button id="ml-reset" class="ghost"' + (IS_MARK ? "" : " disabled") + '>🧹 Сбросить все правки</button>' : "") + '</div>' + (IS_MARK ? "" : '<p class="mut">Правки основных ссылок — только для Mark.</p>') + '<div id="ml-out"></div>';
   const rp = await api("/panel");
   let nodes = (rp.status === 200 && rp.data && rp.data.nodes) || [];
   if (nodes && !Array.isArray(nodes)) nodes = nodes.nodes || nodes.response || [];
