@@ -1625,27 +1625,55 @@ async function loadMuseAccounts(){
   const r = await api("/muse-account");
   if (r.status !== 200) { renderOut("muse-list-out", r.data); return; }
   museListLoaded = true;
-  renderMuseAccounts(r.data.accounts || []);
+  renderMuseAccounts(r.data.accounts || [], r.data.token_account_email || null);
 }
 /* Список аккаунтов Muse — таблицей вместо сырого JSON: почта, роль,
    создан, последний вход, статус. Паролей/хешей в ответе нет
    (admin_account_list отдаёт только метаданные). У включённого
    аккаунта — кнопка «Отключить»: гасит его сессии, вход невозможен;
-   включить обратно — задать пароль заново через форму выше. */
-function renderMuseAccounts(list){
+   включить обратно — задать пароль заново через форму выше.
+   Токен-ссылка Muse привязана к одному аккаунту (плашка «🔗 токен»):
+   привязанная ссылка входит только в него, а его отключение ссылку
+   перекрывает; без привязки ссылка входит в первый включённый. */
+function renderMuseAccounts(list, tokenEmail){
   const box = $("muse-list-out");
-  if (!list.length) { box.innerHTML = "<div class='empty'>Аккаунтов Muse нет</div>"; return; }
+  const bound = (tokenEmail || "").toLowerCase();
+  const boundKnown = bound && list.some(function(a){ return (a.email || "").toLowerCase() === bound; });
+  let note = "";
+  if (bound && !boundKnown) note = '<p class="warn">⚠️ Токен-ссылка привязана к ' + esc(tokenEmail) + ', но такого аккаунта нет — ссылка не работает. Привяжите её к существующему аккаунту или отвяжите.</p>';
+  else if (bound) note = '<p class="mut">🔗 Токен-ссылка привязана к ' + esc(tokenEmail) + ' — входит только в этот аккаунт.</p>';
+  else note = '<p class="mut">Токен-ссылка не привязана — входит в первый включённый аккаунт.</p>';
+  if (!list.length) { box.innerHTML = note + "<div class='empty'>Аккаунтов Muse нет</div>"; return; }
   const roleLabel = {mark: "Mark", muse: "Muse"};
-  let h = "<div class='tblwrap'><table><thead><tr><th>Почта</th><th>Роль</th><th>Создан</th><th>Последний вход</th><th>Статус</th><th></th></tr></thead><tbody>";
+  let h = note + "<div class='tblwrap'><table><thead><tr><th>Почта</th><th>Роль</th><th>Создан</th><th>Последний вход</th><th>Статус</th><th></th></tr></thead><tbody>";
   list.forEach(function(a){
-    const act = a.disabled ? "" : "<button class='ghost' data-muse-disable='" + a.id + "'>Отключить</button>";
-    h += "<tr><td class='mono'>" + esc(a.email || "") + "</td><td>" + esc(roleLabel[a.role] || a.role || "—") + "</td><td class='mono'>" + fmtDate(a.created_at) + "</td><td class='mono'>" + (a.last_login_at ? fmtDate(a.last_login_at) : "—") + "</td><td>" + (a.disabled ? statusPill("disabled", "Выключен") : statusPill("active", "Включён")) + "</td><td><div class='btnrow'>" + act + "</div></td></tr>";
+    const isBound = bound && (a.email || "").toLowerCase() === bound;
+    const dis = a.disabled ? "" : "<button class='ghost' data-muse-disable='" + a.id + "'>Отключить</button>";
+    const bind = a.disabled ? "" : (isBound
+      ? "<button class='ghost' data-muse-unbind='" + a.id + "'>Отвязать</button>"
+      : "<button class='ghost' data-muse-bind='" + a.id + "'>Привязать</button>");
+    const pill = isBound ? " <span class='pill info'>🔗 токен</span>" : "";
+    h += "<tr><td class='mono'>" + esc(a.email || "") + pill + "</td><td>" + esc(roleLabel[a.role] || a.role || "—") + "</td><td class='mono'>" + fmtDate(a.created_at) + "</td><td class='mono'>" + (a.last_login_at ? fmtDate(a.last_login_at) : "—") + "</td><td>" + (a.disabled ? statusPill("disabled", "Выключен") : statusPill("active", "Включён")) + "</td><td><div class='btnrow'>" + bind + dis + "</div></td></tr>";
   });
   box.innerHTML = h + "</tbody></table></div>";
   box.querySelectorAll("[data-muse-disable]").forEach(function(btn){
     btn.onclick = withSpin(btn, async function(){
       const r = await postConfirm("/muse-account/" + btn.dataset.museDisable + "/disable", {});
       if (r.status === 200) { toast("Аккаунт отключён, его сессии завершены", "ok"); loadMuseAccounts(); loadAdminSessions(); }
+      else if (r.status !== 0) toast(errText(r.data && r.data.error), "err");
+    });
+  });
+  box.querySelectorAll("[data-muse-bind]").forEach(function(btn){
+    btn.onclick = withSpin(btn, async function(){
+      const r = await postConfirm("/muse-account/token-bind", {account_id: parseInt(btn.dataset.museBind, 10)});
+      if (r.status === 200) { toast("Токен-ссылка привязана к аккаунту", "ok"); loadMuseAccounts(); }
+      else if (r.status !== 0) toast(errText(r.data && r.data.error), "err");
+    });
+  });
+  box.querySelectorAll("[data-muse-unbind]").forEach(function(btn){
+    btn.onclick = withSpin(btn, async function(){
+      const r = await postConfirm("/muse-account/token-bind", {account_id: null});
+      if (r.status === 200) { toast("Привязка токен-ссылки снята", "ok"); loadMuseAccounts(); }
       else if (r.status !== 0) toast(errText(r.data && r.data.error), "err");
     });
   });

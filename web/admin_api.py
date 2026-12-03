@@ -902,10 +902,16 @@ async def muse_account_list(request):
     if actor["kind"] != "mark":
         return web.json_response({"error": "mark_only"}, status=403)
     rows = await admin_account_list()
+    from config import load_config
+    bound = str((load_config() or {}).get("muse_access_account") or ""
+                ).strip().lower()
     return web.json_response({"accounts": [
         {"id": r[0], "email": r[1], "role": r[2], "created_by_tg_id": r[3],
          "created_at": str(r[4]), "last_login_at": str(r[5] or ""),
-         "disabled": bool(r[6])} for r in rows]})
+         "disabled": bool(r[6])} for r in rows],
+        # Привязка токен-ссылки Muse (config `muse_access_account`):
+        # почта аккаунта или None — ссылка входит в первый включённый.
+        "token_account_email": bound or None})
 
 
 async def _live_admin_sessions():
@@ -1050,6 +1056,69 @@ async def muse_account_disable(request):
                               "email": row[1]})
 
 
+async def muse_account_token_bind(request):
+    """Привязка токен-ссылки Muse к аккаунту. Только Mark, двухшаговое
+    подтверждение. account_id — существующий включённый аккаунт,
+    null/0 — снять привязку (ссылка снова входит в первый включённый).
+    Привязка — config `muse_access_account` (почта, atomic_update).
+    Отключённый аккаунт привязать нельзя: иначе ссылка сразу станет
+    мёртвой, а привязанный аккаунт при отключении ссылку перекрывает
+    (muse_login без перетекания). Сам токен здесь нигде не фигурирует
+    — только почта аккаунта."""
+    from aiohttp import web
+    from config import atomic_update
+    from core.database import admin_account_by_id
+    actor, err = await _require_mutation(request)
+    if err is not None:
+        return err
+    if actor["kind"] != "mark":
+        return web.json_response({"error": "mark_only"}, status=403)
+    body = await _json_body(request)
+    raw = body.get("account_id")
+    account_id = None
+    if raw is not None:
+        try:
+            account_id = int(raw)
+        except (TypeError, ValueError):
+            return web.json_response({"error": "bad_id"}, status=400)
+        if account_id < 0:
+            return web.json_response({"error": "bad_id"}, status=400)
+    email = None
+    if account_id:
+        row = await admin_account_by_id(account_id)
+        if not row:
+            return web.json_response({"error": "account_not_found"},
+                                     status=404)
+        if row[6]:
+            return web.json_response({"error": "already_disabled"},
+                                     status=409)
+        email = row[1]
+    token = body.get("confirm_token") or ""
+    if not token:
+        if email:
+            summary = (f"Привязать токен-ссылку Muse к аккаунту {email}?\n"
+                       f"Ссылка будет входить только в этот аккаунт.")
+        else:
+            summary = ("Снять привязку токен-ссылки Muse?\nСсылка снова "
+                       "будет входить в первый включённый аккаунт.")
+        ctok = issue_confirm(actor, "muse_account_token_bind",
+                             {"account_id": account_id or 0}, summary)
+        return confirm_needed_response(ctok, summary)
+    payload = take_confirm(actor, token, "muse_account_token_bind")
+    if payload is None or payload.get("account_id") != (account_id or 0):
+        return web.json_response({"error": "bad_confirm"}, status=400)
+
+    def _apply(cfg):
+        if email:
+            cfg["muse_access_account"] = email
+        else:
+            cfg.pop("muse_access_account", None)
+    atomic_update(_apply)
+    await _audit(actor, "muse_account_token_bind",
+                 f"email: {email}" if email else "unbound")
+    return web.json_response({"ok": True, "token_account_email": email})
+
+
 # ── Приложение ───────────────────────────────────────────────────────────────
 
 def build_admin_app():
@@ -1103,6 +1172,8 @@ def build_admin_app():
     app.router.add_get("/muse-account", muse_account_list)
     app.router.add_post("/muse-account/{account_id}/disable",
                         muse_account_disable)
+    app.router.add_post("/muse-account/token-bind",
+                        muse_account_token_bind)
     app.router.add_get("/admin-sessions", admin_sessions_get)
     app.router.add_post("/admin-sessions/{sid}/revoke", admin_session_revoke)
     # Фаза 2: юзеры и подписки (web/admin_users.py), финансы и

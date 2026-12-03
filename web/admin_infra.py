@@ -825,6 +825,7 @@ _ADMIN_LABELS = {
     "maintenance_feature": "🛠 Функция вкл/выкл", "maintenance_text": "🛠 Текст техработ",
     "maintenance_toggle": "🛠 Техработы вкл/выкл",
     "muse_account_create": "👤 Создал Muse-аккаунт", "muse_account_direct": "👤 Muse-аккаунт напрямую",
+    "muse_account_token_bind": "🔗 Привязка токен-ссылки Muse",
     "netcheck_run": "📡 Запустил проверку операторов",
     "panel_host_create": "➕ Создал хост в панели", "panel_host_delete": "🗑 Удалил хост в панели",
     "panel_host_edit": "✏️ Изменил хост в панели",

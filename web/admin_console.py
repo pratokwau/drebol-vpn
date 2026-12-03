@@ -20,11 +20,14 @@ asyncio subprocess, без новых зависимостей.
 Токен — config `muse_access_token` (значение задаёт Mark в config.json
 на сервере; пустой/отсутствующий ключ — эндпоинт всегда 404). При
 совпадении (constant-time) заводится обычная веб-сессия аккаунта muse
-и редирект на /admin/. В журнал действий токен не пишется, но
-query-строка ?t=… попадает в access-лог веб-сервера — ссылку
-не пересылать и логи не светить. Тот же обработчик
-доступен и как /api/admin/muse-login — этот путь проксируется nginx'ом
-сайта, а чистый /admin/ на сайте статический.
+и редирект на /admin/. Привязка к аккаунту — config
+`muse_access_account` (почта): задана — ссылка входит только в этот
+аккаунт; пуста — в первый включённый, как раньше. Привязка ставится
+кнопкой в карточке аккаунтов Muse (POST /muse-account/token-bind).
+В журнал действий токен не пишется, но query-строка ?t=… попадает в
+access-лог веб-сервера — ссылку не пересылать и логи не светить. Тот
+же обработчик доступен и как /api/admin/muse-login — этот путь
+проксируется nginx'ом сайта, а чистый /admin/ на сайте статический.
 """
 
 from __future__ import annotations
@@ -532,7 +535,11 @@ async def muse_login(request):
     Совпадение — constant-time; успех — обычная веб-сессия и редирект
     на /admin/. Всё остальное — 404; в журнал действий токен не
     пишется, но query-строка попадает в access-лог веб-сервера. Если
-    ключ в конфиге не задан — эндпоинт всегда 404."""
+    ключ в конфиге не задан — эндпоинт всегда 404. Привязка к
+    аккаунту — config `muse_access_account` (почта): задана — вход
+    только в этот аккаунт (нет такого или отключён — 404, без
+    перетекания на другой); не задана — первый включённый, как
+    раньше."""
     cfg = _load_cfg()
     expected = str(cfg.get("muse_access_token") or "")
     provided = str(request.query.get("t") or "")
@@ -541,17 +548,32 @@ async def muse_login(request):
                                        expected.encode("utf-8"))):
         raise web.HTTPNotFound()
     from core.database import (
+        admin_account_by_email,
         admin_account_list,
         admin_account_touch_login,
         admin_session_new,
     )
     target = None
     try:
-        for row in await admin_account_list():
-            # (id, email, role, created_by, created_at, last_login, disabled)
-            if not row[6]:
+        # Привязка токена к аккаунту (config `muse_access_account`,
+        # почта). Привязанная ссылка входит ТОЛЬКО в этот аккаунт:
+        # несуществующий или отключённый — 404, без перетекания на
+        # другой, иначе отключение аккаунта токен-ссылку не
+        # перекрывало бы. Без привязки — как раньше: первый
+        # включённый аккаунт.
+        bound = str(cfg.get("muse_access_account") or "").strip().lower()
+        if bound:
+            row = await admin_account_by_email(bound)
+            # (id, email, password_hash, role, created_by_tg_id,
+            #  last_login_at, disabled)
+            if row and not row[6]:
                 target = row
-                break
+        else:
+            for row in await admin_account_list():
+                # (id, email, role, created_by, created_at, last_login, disabled)
+                if not row[6]:
+                    target = row
+                    break
         if target is None:
             raise web.HTTPNotFound()
         account_id = int(target[0])
