@@ -1143,17 +1143,24 @@ body.tg-fullscreen .tabs { top:96px; }
             : s.status === "renewal" ? pill("ждёт оплаты", "warn")
             : !s.enabled ? pill("на паузе", "warn") : pill("активна", "ok");
    var plan = s.plan === "paid" ? '<span class="gem">💎</span> Премиум' : "🆓 Пробный период";
+   // renewal — легаси-статус (миграция в core/database.py переводит
+   // его в active): бот считает его живым, доступ не потерян —
+   // пишем «продлить подписку», а не про потерю доступа.
    var big = s.status === "expired" ? "Подписка закончилась"
+           : s.status === "renewal" ? "Срок вышел"
            : (s.left_text ? esc(s.left_text) : "до " + esc(s.until));
    var bigSub = s.status === "expired" ? "Продлите здесь — доступ вернётся сразу."
-              : s.status === "renewal" ? "Срок вышел — оплатите, чтобы вернуть доступ."
+              : s.status === "renewal" ? "Оплатите, чтобы продлить подписку."
               : (s.left_text ? "осталось · до " + esc(fmtDate(s.until)) : "действует");
    if (s.status !== "expired" && s.left > 0 && s.left <= 3 * 86400) {
      bigSub += " · скоро закончится — продлите, чтобы не терять доступ";
    }
-   var traffic = esc(s.traffic_used_text) + (s.traffic_limit_gb ? " / " + esc(s.traffic_limit_gb) + " ГБ" : "");
+   // Трафик неизвестен (панель не ответила — бэкенд отдаёт null) —
+   // показываем «—» без полосы, а не «0 Б» и 0%: ноль при живой
+   // панели по-прежнему «0 Б».
+   var traffic = s.traffic_used_text ? esc(s.traffic_used_text) + (s.traffic_limit_gb ? " / " + esc(s.traffic_limit_gb) + " ГБ" : "") : "";
    var trafficBar = "";
-   if (s.traffic_limit_gb) {
+   if (s.traffic_limit_gb && s.traffic_used !== null && s.traffic_used !== undefined) {
      var pct = Math.min(100, Math.round(s.traffic_used / (s.traffic_limit_gb * 1024 * 1024 * 1024) * 100));
      trafficBar = '<div class="bar"><div class="bar-fill' + barClass(pct) +
                   '" style="width:0%" data-w="' + pct + '"></div></div>' +
@@ -2108,7 +2115,22 @@ body.tg-fullscreen .tabs { top:96px; }
      }
      var st = r.data.status;
      if (st === "paid" || st === "refund_pending") {
-       if (box) { box.innerHTML = '<p class="card-sub">✅ Оплата прошла! Подписка откроется у друга — ему придёт сообщение от бота.</p>'; }
+       if (box) {
+         // Экран подтверждения обещает ссылку «у вас на экране» —
+         // она здесь: бэкенд отдаёт gift_url, когда подписка
+         // получателя уже создана. Нет ссылки — кнопка повтора,
+         // а не пустота (вебхук мог ещё не успеть).
+         var h = '<p class="card-sub">✅ Оплата прошла! Подписка откроется у друга — ему придёт сообщение от бота.</p>';
+         if (r.data.gift_url) {
+           h += '<p class="card-sub">Если друг ещё не запускал бота, пришлите ему ссылку сами:</p>' +
+             '<div class="link"><code>' + esc(r.data.gift_url) + '</code>' +
+             '<button class="copy" type="button" data-copy="' + esc(r.data.gift_url) + '">Скопировать</button></div>';
+         } else {
+           h += '<div class="stack" style="margin-top:10px"><button class="btn btn-ghost" type="button" onclick="giftLink(' + id + ')">🔗 Показать ссылку подарка</button></div>' +
+             '<div id="gift-link"></div>';
+         }
+         box.innerHTML = h;
+       }
        toast("Подарок оплачен"); haptic();
        load(true);
        return;
@@ -2128,6 +2150,26 @@ body.tg-fullscreen .tabs { top:96px; }
      renewTimer = setTimeout(function () { pollGift(id, tries - 1); }, 10000);
    }).catch(function () {
      renewTimer = setTimeout(function () { pollGift(id, tries - 1); }, 10000);
+   });
+ }
+ // Ссылка подарка: бэкенд отдаёт её в /api/payment, когда подписка
+ // получателя уже создана; если вебхук ещё не успел — честно пишем
+ // об этом, а не молчим (экран подтверждения обещает ссылку).
+ function giftLink(id) {
+   var box = document.getElementById("gift-link");
+   if (box) { box.innerHTML = '<p class="card-sub">Ищем ссылку…</p>'; }
+   return api("/api/payment?id=" + id).then(function (r) {
+     var b = document.getElementById("gift-link");
+     if (!b) { return; }
+     if (r.status === 200 && r.data.gift_url) {
+       b.innerHTML = '<div class="link"><code>' + esc(r.data.gift_url) + '</code>' +
+         '<button class="copy" type="button" data-copy="' + esc(r.data.gift_url) + '">Скопировать</button></div>';
+     } else {
+       b.innerHTML = '<p class="card-sub">Ссылка ещё создаётся — попробуйте через минуту.</p>';
+     }
+   }).catch(function () {
+     var b2 = document.getElementById("gift-link");
+     if (b2) { b2.innerHTML = '<p class="card-sub">Не получилось — попробуйте позже.</p>'; }
    });
  }
 
@@ -2533,10 +2575,31 @@ body.tg-fullscreen .tabs { top:96px; }
        document.getElementById("body").innerHTML = '<div class="card">' + subscribeBox("load", r.data.channel_url) + "</div>";
        return;
      }
-     setToken("");
-     showLogin();
-     if (r.status !== 401) { fail("получить данные", "ответ " + r.status); }
-   }).catch(function (e) { showLogin(); fail("связаться с кабинетом", e); });
+     // 401 — сессия истекла: api() уже чистит токен и показывает вход.
+     if (r.status === 401) { return; }
+     // Остальное (500/502/429…) — временный сбой кабинета, а не конец
+     // сессии: токен не трогаем. Тихая фоновая загрузка молча оставляет
+     // старый экран, явная — показывает ошибку с повтором.
+     fail("получить данные", "ответ " + r.status);
+     if (quiet) { toast("Не удалось обновить данные — попробуйте позже."); return; }
+     showLoadError();
+   }).catch(function (e) {
+     fail("связаться с кабинетом", e);
+     if (quiet) { toast("Не удалось обновить данные — попробуйте позже."); return; }
+     showLoadError();
+   });
+ }
+
+ // Ошибка загрузки /api/me — экран с повтором, без выхода из сессии:
+ // 500/502/429 и обрыв сети — не повод терять вход (сессию чистит
+ // только 401). Кнопка — тот же load(), что и при первом входе.
+ function showLoadError() {
+   document.getElementById("login").className = "hide";
+   document.getElementById("app").className = "";
+   document.getElementById("out").classList.remove("hide");
+   document.getElementById("body").innerHTML = '<div class="card">' + title("info", "Не удалось загрузить данные") +
+     '<p class="card-sub">Кабинет временно недоступен. Входить заново не нужно — попробуйте ещё раз.</p>' +
+     '<div class="stack"><button class="btn btn-main" type="button" onclick="load()">Попробовать снова</button></div></div>';
  }
 
  // Вернулись в приложение — тихо освежаем данные: остаток срока и

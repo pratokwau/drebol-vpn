@@ -484,7 +484,12 @@ async def profile(tg_id: int) -> dict:
     info = await get_client_info(email)
     enabled = info.get("enabled", True) if info.get("success") else True
     traffic = await get_client_traffic(email)
-    used = int(traffic.get("up", 0) or 0) + int(traffic.get("down", 0) or 0)
+    # Панель не ответила — трафик неизвестен, а не нулевой: честный
+    # null вместо «0 Б» (бот в _sub_facts в этом случае строку не
+    # показывает вовсе, а не пишет ноль).
+    traffic_ok = bool(traffic.get("success"))
+    used = (int(traffic.get("up", 0) or 0)
+            + int(traffic.get("down", 0) or 0)) if traffic_ok else None
 
     out["subscription"] = {
         "status": status,
@@ -500,7 +505,7 @@ async def profile(tg_id: int) -> dict:
         "devices_extra": int(extra or 0),
         "traffic_limit_gb": int(row[9] or 0),
         "traffic_used": used,
-        "traffic_used_text": _fmt_bytes(used),
+        "traffic_used_text": _fmt_bytes(used) if traffic_ok else "",
         "renewed": int(renewed or 0),
     }
 
@@ -2380,8 +2385,25 @@ def build_app():
         p = await get_payment(pid) if pid else None
         if not p or p[1] != tg_id:
             return web.json_response({"error": "no_payment"}, status=404)
-        return web.json_response({"id": p[0], "status": p[7], "amount": p[4],
-                                  "url": p[8], "period": p[5]})
+        resp = {"id": p[0], "status": p[7], "amount": p[4],
+                "url": p[8], "period": p[5]}
+        if p[7] in ("paid", "refund_pending") and p[3]:
+            # Подарок: ссылка подписки получателя — как бот шлёт её
+            # дарителю (gift_sub в paidsub/service.py): друг без бота
+            # иначе не получит подписку вовсе, а экран подарка обещает
+            # ссылку «у вас на экране». Только свой счёт (проверено
+            # выше) и только когда подписка уже создана — иначе поля
+            # нет, фронт покажет кнопку повтора.
+            from core.database import get_payment_by_external
+            from paidsub.storage import get_paid_sub_by_tg_id
+            prow = await get_payment_by_external(p[3])
+            gift_tg = prow[10] if prow else None
+            if gift_tg:
+                grow = await get_paid_sub_by_tg_id(gift_tg)
+                if grow and grow[5]:
+                    from config import sub_url_for_display
+                    resp["gift_url"] = sub_url_for_display(grow[5])
+        return web.json_response(resp)
 
     async def platega_webhook(request):
         """Колбэк Platega: мгновенное подтверждение оплаты.
