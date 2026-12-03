@@ -2306,12 +2306,25 @@ body.tg-fullscreen .tabs { top:96px; }
    var c = window.CHANNEL || {};
    return !!(c.force_subscribe && !c.subscribed);
  }
- function subscribeHtml(channelUrl) {
+ // Гейт подписки на канал — один на все потоки (покупка/продление/
+ // подарок/главный экран), а заголовок — по контексту: обещать
+ // пробный период «сразу» в продлении или подарке нельзя — триал
+ // там не при чём, а «сразу» верно только при авто-одобрении.
+ // Реальные условия триала показывает сам поток после гейта
+ // (loadBuy: «выдаётся сразу» / «заявка уйдёт администратору»).
+ var SUBSCRIBE_HEADS = {
+   loadBuy: "🎁 Пробный период или покупка — подпишитесь на наш канал, чтобы продолжить.",
+   loadRenew: "Чтобы продлить подписку, подпишитесь на наш канал.",
+   loadGift: "Чтобы подарить подписку, подпишитесь на наш канал.",
+   load: "Чтобы пользоваться кабинетом, подпишитесь на наш канал."
+ };
+ function subscribeHtml(channelUrl, why) {
    var url = channelUrl || (window.CHANNEL || {}).channel_url || "";
    var link = url
      ? '<a class="btn btn-main" href="' + esc(url) + '" target="_blank" rel="noopener">📢 Перейти в канал</a>'
      : '<p class="card-sub">⚠️ Канал не настроен — задайте ссылку на канал в Настройках.</p>';
-   return '<p class="card-sub">🎁 Пробный период выдадим сразу — остался один шаг: подпишитесь на наш канал.</p>' +
+   var head = SUBSCRIBE_HEADS[why] || "Чтобы продолжить, подпишитесь на наш канал.";
+   return '<p class="card-sub">' + esc(head) + '</p>' +
      '<p class="card-sub"><i>После подписки нажмите «✅ Я подписался».</i></p>' +
      '<div class="stack">' + link +
      '<button class="btn btn-ghost" type="button" onclick="checkSubscribed()">✅ Я подписался</button></div>' +
@@ -2319,7 +2332,7 @@ body.tg-fullscreen .tabs { top:96px; }
  }
  function subscribeBox(retry, channelUrl) {
    SUB_RETRY = retry || "load";
-   return subscribeHtml(channelUrl);
+   return subscribeHtml(channelUrl, SUB_RETRY);
  }
  var subCheckBusy = false;
  function checkSubscribed() {
