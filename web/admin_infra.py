@@ -1135,6 +1135,9 @@ async def logs_purge(request):
     actor, err = await _require_mutation(request)
     if err is not None:
         return err
+    mark_err = _mark_only(actor)
+    if mark_err is not None:
+        return mark_err
     body = await _json_body(request)
     token = str(body.get("confirm_token") or "")
     if not token:
@@ -1499,6 +1502,9 @@ async def site_deploy(request):
     actor, err = await _require_mutation(request)
     if err is not None:
         return err
+    mark_err = _mark_only(actor)
+    if mark_err is not None:
+        return mark_err
     body = await _json_body(request)
     token = str(body.get("confirm_token") or "")
     if not token:
@@ -1594,6 +1600,9 @@ async def site_cert(request):
     actor, err = await _require_mutation(request)
     if err is not None:
         return err
+    mark_err = _mark_only(actor)
+    if mark_err is not None:
+        return mark_err
     body = await _json_body(request)
     token = body.get("confirm_token")
     if not token:
@@ -2827,7 +2836,7 @@ async def web_access_get(request):
     после рестарта бота (DESIGN §3.3). Включать/выключать сам API из
     веба нельзя: выключение убило бы и эту админку — это делает ТГ."""
     try:
-        await _require_actor(request)
+        actor = await _require_actor(request)
     except Exception:
         return _json_error("no_session", 401)
     from config import load_config
@@ -2836,6 +2845,7 @@ async def web_access_get(request):
     cfg = load_config()
     stats = await web_sessions_stats()
     return web.json_response({
+        "is_mark": bool(require_mark(actor)),
         "webapi": webapi_settings(),
         "public": cfg.get("webapi_public") or "",
         "upstream": cfg.get("webapi_upstream") or "",
@@ -2850,6 +2860,9 @@ async def web_access_patch(request):
     actor, err = await _require_mutation(request)
     if err is not None:
         return err
+    mark_err = _mark_only(actor)
+    if mark_err is not None:
+        return mark_err
     try:
         body = await request.json()
     except Exception:
@@ -3371,13 +3384,14 @@ async def panel_host_delete(request):
 
 async def panel_settings_get(request):
     try:
-        await _require_actor(request)
+        actor = await _require_actor(request)
     except Exception:
         return _json_error("no_session", 401)
     from config import load_config
     cfg = load_config()
     # rw_token — секрет, только из ТГ; здесь его нет и не будет.
-    return web.json_response({"rw_url": cfg.get("rw_url") or ""})
+    return web.json_response({"rw_url": cfg.get("rw_url") or "",
+                              "is_mark": bool(require_mark(actor))})
 
 
 async def panel_settings_patch(request):
@@ -3385,6 +3399,9 @@ async def panel_settings_patch(request):
     actor, err = await _require_mutation(request)
     if err is not None:
         return err
+    mark_err = _mark_only(actor)
+    if mark_err is not None:
+        return mark_err
     body = await _json_body(request)
     if "rw_url" not in body:
         return _json_error("bad_request")
@@ -3406,6 +3423,9 @@ async def panel_settings_test(request):
     actor, err = await _require_mutation(request)
     if err is not None:
         return err
+    mark_err = _mark_only(actor)
+    if mark_err is not None:
+        return mark_err
     res = await rw_mod.test_connection()
     await _audit(actor, "panel_settings_test",
                  f"ok={bool(res.get('ok'))}")
@@ -4064,6 +4084,9 @@ async def support_settings_patch(request):
     actor, err = await _require_mutation(request)
     if err is not None:
         return err
+    mark_err = _mark_only(actor)
+    if mark_err is not None:
+        return mark_err
     body = await _json_body(request)
     clean = {}
     for key in ("support_group_id", "log_channel_id"):

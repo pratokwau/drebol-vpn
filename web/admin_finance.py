@@ -604,7 +604,7 @@ async def reconcile_run(request):
     from aiohttp import web
     from handlers.reconcile import run_reconciliation
     import services.platega_api as pg
-    actor, err = await _actor_or_401(request)
+    actor, err = await _admin._require_mutation(request)
     if err is not None:
         return err
     if not pg.is_configured():
@@ -2112,7 +2112,7 @@ async def broadcast_preview(request):
     from aiohttp import web
     from core.database import get_users_by_segment
     from handlers.broadcast import CAPTION_LIMIT, SEGMENTS, build_markup
-    actor, err = await _actor_or_401(request)
+    actor, err = await _admin._require_mutation(request)
     if err is not None:
         return err
     body = await _body(request)
@@ -2309,7 +2309,7 @@ async def channel_post_preview(request):
     from aiohttp import web
     from handlers.broadcast import CAPTION_LIMIT
     from handlers.channel_post import _final_text, get_signature
-    actor, err = await _actor_or_401(request)
+    actor, err = await _admin._require_mutation(request)
     if err is not None:
         return err
     body = await _body(request)
@@ -2650,12 +2650,13 @@ async def platega_get(request):
     from config import load_config
     from handlers.payprovider import _mask
     import services.platega_api as pg
-    _, err = await _actor_or_401(request)
+    actor, err = await _actor_or_401(request)
     if err is not None:
         return err
     cfg = load_config()
     configured = pg.is_configured()
     out = {"configured": configured,
+           "is_mark": actor["kind"] == "mark",
            "merchant": _mask(cfg.get("platega_merchant_id")),
            "merchant_set": bool(cfg.get("platega_merchant_id")),
            "secret_set": bool(cfg.get("platega_secret"))}
@@ -2675,6 +2676,8 @@ async def platega_patch(request):
     actor, err = await _admin._require_mutation(request)
     if err is not None:
         return err
+    if actor["kind"] != "mark":
+        return web.json_response({"error": "mark_only"}, status=403)
     body = await _body(request)
     merchant = body.get("platega_merchant_id")
     secret = body.get("platega_secret")

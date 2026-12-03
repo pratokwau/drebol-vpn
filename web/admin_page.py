@@ -1498,7 +1498,7 @@ $("btn-quick-git").onclick = withSpin($("btn-quick-git"), async function(){
 });
 $("btn-quick-deploy").onclick = withSpin($("btn-quick-deploy"), async function(){
   const r = await postConfirm("/site/deploy", {});
-  $("quick-upd-msg").textContent = r.status === 200 ? "Сайт развёрнут." : ("Ошибка: " + (r.data.error || r.status));
+  $("quick-upd-msg").textContent = r.status === 200 ? "Сайт развёрнут." : errText((r.data && r.data.error) || r.status);
   if (r.status === 200) toast("Сайт развёрнут", "ok");
 });
 const EDITABLE = ["channel_url","force_subscribe","sub_link_domain","paid_trial_period","paid_preset_hwid","paid_preset_traffic","paid_preset_lte","paid_lte_limit_off","referral_bonus","referral_invited_bonus","device_price","device_max_extra"];
@@ -3440,6 +3440,11 @@ function renderPlatega(d){
       h += '<p class="err">💰 Баланс не получен: ' + esc(b.error) + "</p>";
     }
   }
+  const canEditPl = !!d.is_mark;
+  $("pl-merchant").disabled = !canEditPl;
+  $("pl-secret").disabled = !canEditPl;
+  $("btn-platega-save").disabled = !canEditPl;
+  if (!canEditPl) h += '<p class="mut">Реквизиты Platega меняет только Mark.</p>';
   $("platega-out").innerHTML = h;
 }
 async function loadPlatega(){ const r = await api("/platega"); renderPlatega(r.data); }
@@ -4996,7 +5001,12 @@ $("btn-ps-show").onclick = async function(){
   if (r.status !== 200) { renderOut("ps-out", r.data); return; }
   const url = (r.data || {}).rw_url || "";
   $("ps-url").value = url;
+  const canEditPs = !!r.data.is_mark;
+  $("ps-url").disabled = !canEditPs;
+  $("btn-ps-save").disabled = !canEditPs;
+  $("btn-ps-test").disabled = !canEditPs;
   $("ps-out").innerHTML = url ? '<p>Адрес панели: <span class="mono">' + esc(url) + "</span></p>" : '<p class="mut">Адрес панели не задан.</p>';
+  if (!canEditPs) $("ps-out").innerHTML += '<p class="mut">Адрес панели меняет только Mark.</p>';
 };
 $("btn-ps-save").onclick = async function(){
   const r = await api("/panel/settings", {method: "PATCH", headers: {"X-CSRF-Token": csrf()},
@@ -5670,11 +5680,11 @@ async function loadNetcheck(){
   $("nc-save").onclick = withSpin($("nc-save"), async function(){
     const doms = Array.prototype.map.call(document.querySelectorAll(".nc-dom:checked"), function(c){ return c.value; });
     if (!doms.length) { toast("Должен остаться хотя бы один домен.", "err"); return; }
-    const body = {netcheck: {
+    const body = {settings: {netcheck: {
       domains: doms.length === allD.length ? [] : doms,
       operators: d.selected_operators || [],
       netcheck_days: parseInt($("nc-days").value || "2", 10),
-      netcheck_last_run: d.netcheck_last_run || null}};
+      netcheck_last_run: d.netcheck_last_run || null}}};
     const r = await api("/settings", {method: "PATCH", headers: {"X-CSRF-Token": csrf()}, body: JSON.stringify(body)});
     if (r.status === 200) { toast("Настройки проверки сохранены", "ok"); loadNetcheck(); }
     else toast("Ошибка: " + ((r.data && r.data.error) || r.status), "err");
@@ -5802,6 +5812,8 @@ async function loadSite(){
   $("ss-host").disabled = !siteIsMark;
   $("ss-user").disabled = !siteIsMark;
   $("ss-pass").disabled = !siteIsMark;
+  $("btn-deploy").disabled = !siteIsMark;
+  $("btn-site-cert").disabled = !siteIsMark;
   show("ss-mark-note", !siteIsMark);
 }
 $("btn-ss2-save").onclick = async function(){
@@ -6243,6 +6255,11 @@ async function loadSupportSettings(){
   const st = r.data.settings || {};
   $("ss-group").value = st.support_group_id || "";
   $("ss-log").value = st.log_channel_id || "";
+  const canEditSs = !!st.is_mark;
+  $("ss-group").disabled = !canEditSs;
+  $("ss-log").disabled = !canEditSs;
+  $("btn-ss-save").disabled = !canEditSs;
+  if (!canEditSs) $("ss-out").innerHTML = '<p class="mut">Настройки поддержки меняет только Mark.</p>';
   const sb = $("sb-status");
   if (sb) {
     sb.innerHTML = st.token_set
@@ -6346,6 +6363,10 @@ async function loadWebAccess(){
   h += kvRow("Ключ Turnstile задан", d.turnstile_site_key_set ? "да" : "нет");
   h += kvRow("Секрет Turnstile задан", d.turnstile_secret_set ? "да" : "нет");
   h += kvRow("Живых сессий кабинета", fmtNum(ss.live || 0) + " · пользователей: " + fmtNum(ss.people || 0) + " · сегодня: " + fmtNum(ss.today || 0));
+  const canEditWa = !!d.is_mark;
+  ["wa-port", "wa-bind", "wa-public", "wa-upstream", "wa-ts-site", "wa-ts-secret"].forEach(function(id){ $(id).disabled = !canEditWa; });
+  $("btn-wa-save").disabled = !canEditWa;
+  if (!canEditWa) h += '<p class="mut">Настройки веб-доступа меняет только Mark.</p>';
   $("wa-out").innerHTML = h + "</dl>";
 }
 $("btn-webacc").onclick = function(){ loadWebAccess(); };
