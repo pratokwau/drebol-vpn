@@ -345,11 +345,13 @@ label.chk input{width:auto;margin:0}
         <div class="card"><h2>Сообщение пользователю</h2><p class="sub">Отправляется от имени бота Drebol VPN: текст, фото или файл. Если у человека есть диалог в поддержке — сообщение уйдёт в его тему в группе, иначе — в основной бот.</p>
           <input id="dm-id" type="number" placeholder="tg_id">
           <textarea id="dm-text" placeholder="текст сообщения"></textarea>
-          <label>Файл (необязательно, до 10 МБ): фото — картинкой, видео — видео, голосовое (.ogg) — голосовым, GIF — анимацией, стикер (.webp 512×512, до 512 КБ) — стикером, остальное — документом. Подпись — текст выше (у кружка и стикера текст уходит отдельным сообщением). Голосовое можно записать кнопкой ниже.</label>
+          <label>Файл (необязательно, до 10 МБ): фото — картинкой, видео — видео, голосовое (.ogg) — голосовым, GIF — анимацией, стикер (.webp 512×512, до 512 КБ) — стикером, остальное — документом. Подпись — текст выше (у кружка и стикера текст уходит отдельным сообщением). Голосовое можно записать кнопкой ниже. Кружок (видеосообщение до 60 с) — кнопкой «⭕ Записать кружок» ниже, работает в Safari и Chrome 130+.</label>
           <input id="dm-file" type="file">
           <div class="btnrow"><button id="btn-dm-file-del" class="ghost">✕ Убрать файл</button><label class="mut"><input id="dm-video-note" type="checkbox"> ⭕ видео как кружок</label><span id="dm-file-msg" class="mut"></span></div>
           <div class="btnrow"><button id="btn-dm-voice" class="ghost">🎤 Записать голосовое</button><span id="dm-voice-msg" class="mut"></span></div>
           <audio id="dm-voice-preview" controls class="hidden" style="max-width:320px"></audio>
+          <div class="btnrow"><button id="btn-dm-videonote" class="ghost">⭕ Записать кружок</button><span id="dm-videonote-msg" class="mut"></span></div>
+          <video id="dm-videonote-preview" autoplay loop muted playsinline class="hidden" style="width:240px;height:240px;object-fit:cover;border-radius:50%"></video>
           <button id="btn-dm">Отправить</button>
           <span id="dm-msg" class="mut"></span>
         </div>
@@ -973,11 +975,13 @@ label.chk input{width:auto;margin:0}
           <div class="btnrow" id="sup-pager"></div>
           <div class="btnrow"><select id="sup-tpl-sel"><option value="">Шаблон…</option></select><button id="btn-sup-tpl-ins" class="ghost">Вставить</button></div>
           <textarea id="sup-text" placeholder="ответ юзеру"></textarea>
-          <label>Файл (необязательно, до 10 МБ): фото — картинкой, видео — видео, голосовое (.ogg) — голосовым, GIF — анимацией, стикер (.webp 512×512, до 512 КБ) — стикером, остальное — документом. Подпись — текст выше (у кружка и стикера текст уходит отдельным сообщением). Голосовое можно записать кнопкой ниже.</label>
+          <label>Файл (необязательно, до 10 МБ): фото — картинкой, видео — видео, голосовое (.ogg) — голосовым, GIF — анимацией, стикер (.webp 512×512, до 512 КБ) — стикером, остальное — документом. Подпись — текст выше (у кружка и стикера текст уходит отдельным сообщением). Голосовое можно записать кнопкой ниже. Кружок (видеосообщение до 60 с) — кнопкой «⭕ Записать кружок» ниже, работает в Safari и Chrome 130+.</label>
           <input id="sup-file" type="file">
           <div class="btnrow"><button id="btn-sup-file-del" class="ghost">✕ Убрать файл</button><label class="mut"><input id="sup-video-note" type="checkbox"> ⭕ видео как кружок</label><span id="sup-file-msg" class="mut"></span></div>
           <div class="btnrow"><button id="btn-sup-voice" class="ghost">🎤 Записать голосовое</button><span id="sup-voice-msg" class="mut"></span></div>
           <audio id="sup-voice-preview" controls class="hidden" style="max-width:320px"></audio>
+          <div class="btnrow"><button id="btn-sup-videonote" class="ghost">⭕ Записать кружок</button><span id="sup-videonote-msg" class="mut"></span></div>
+          <video id="sup-videonote-preview" autoplay loop muted playsinline class="hidden" style="width:240px;height:240px;object-fit:cover;border-radius:50%"></video>
           <label><input id="sup-close" type="checkbox"> закрыть обращение после ответа</label>
           <div class="btnrow"><button id="btn-sup-reply">Ответить</button><button id="btn-sup-close" class="ghost">Закрыть обращение</button><button id="btn-sup-reopen" class="ghost" style="display:none">↩ Переоткрыть</button><button id="btn-sup-export" class="ghost">⬇ Экспорт переписки</button></div>
           <span id="sup-msg" class="mut"></span>
@@ -1886,6 +1890,10 @@ async function uploadMediaFile(f, msgEl, kind){
    и тот же dmFile/supFile, что у загрузки файла. */
 const VOICE_MIME_TYPES = ["audio/ogg;codecs=opus", "audio/ogg", "audio/webm;codecs=opus", "audio/webm"];
 const VOICE_MAX_MS = 10 * 60 * 1000;
+/* Рекордеры одного префикса (голосовой и кружок) — взаимоисключающие:
+   старт одного молча останавливает другой без загрузки его записи,
+   чтобы в отправку не попал файл, который админ уже не записывает. */
+const mediaRecs = {};
 function pickVoiceMime(){
   if (typeof MediaRecorder === "undefined") return null;
   for (let i = 0; i < VOICE_MIME_TYPES.length; i++) {
@@ -1901,7 +1909,7 @@ function makeVoiceRecorder(prefix, setFile){
   const btn = $("btn-" + prefix + "-voice");
   const msgEl = $(prefix + "-voice-msg");
   const preview = $(prefix + "-voice-preview");
-  let rec = null, chunks = [], timer = null, startedAt = 0, stream = null, blobUrl = null, mime = null;
+  let rec = null, chunks = [], timer = null, startedAt = 0, stream = null, blobUrl = null, mime = null, suppressNext = false;
   function clearPreview(){
     if (blobUrl) { try { URL.revokeObjectURL(blobUrl); } catch(e) {} blobUrl = null; }
     preview.removeAttribute("src");
@@ -1914,8 +1922,13 @@ function makeVoiceRecorder(prefix, setFile){
     btn.textContent = "🎤 Записать голосовое";
     btn.disabled = false;
   }
+  function stopPeer(){
+    const peer = mediaRecs[prefix] && mediaRecs[prefix].videoNote;
+    if (peer) { peer.stop(true); peer.clearPreview(); }
+  }
   async function start(){
     if (rec) return;
+    stopPeer();
     const m = pickVoiceMime();
     if (m === null) { msgEl.textContent = "Запись голосовых не поддерживается этим браузером"; return; }
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { msgEl.textContent = "Микрофон недоступен — откройте админку по HTTPS"; return; }
@@ -1942,7 +1955,10 @@ function makeVoiceRecorder(prefix, setFile){
       const blobMime = (rec && rec.mimeType) || mime || "";
       const blob = new Blob(chunks, {type: blobMime});
       chunks = [];
+      const wasSuppressed = suppressNext;
+      suppressNext = false;
       rec = null;
+      if (wasSuppressed) return;
       if (!blob.size) { msgEl.textContent = "Пустая запись — попробуйте ещё раз"; return; }
       const ext = blobMime.indexOf("ogg") >= 0 ? "ogg" : (blobMime.indexOf("webm") >= 0 ? "webm" : "m4a");
       const file = new File([blob], "voice." + ext, {type: blobMime});
@@ -1970,25 +1986,150 @@ function makeVoiceRecorder(prefix, setFile){
       if (el >= VOICE_MAX_MS) stop();
     }, 500);
   }
-  function stop(){
-    if (rec && rec.state !== "inactive") { try { rec.stop(); } catch(e) {} }
+  function stop(silent){
+    if (rec && rec.state !== "inactive") {
+      if (silent) suppressNext = true;
+      try { rec.stop(); } catch(e) { suppressNext = false; }
+    }
   }
   btn.onclick = function(){ if (rec) stop(); else start(); };
+  mediaRecs[prefix] = mediaRecs[prefix] || {};
+  mediaRecs[prefix].voice = {stop: stop, clearPreview: clearPreview};
   if (pickVoiceMime() === null) btn.style.display = "none";
+  return {stop: stop, clearPreview: clearPreview, isRecording: function(){ return !!rec; }};
+}
+/* Запись видео-кружка из браузера (MediaRecorder) — для DM и ответа в теме.
+   Safari пишет video/mp4 (H.264/AAC) с 14.1, Chrome 130+ — тоже mp4;
+   Firefox пишет только webm, а send_video_note принимает только mp4,
+   поэтому кнопка показана только там, где браузер умеет video/mp4.
+   Кружок — до 60 с (лимит Telegram), запись — квадратная 480×480,
+   битрейт ограничен, чтобы 60 с влезали в лимит загрузки 10 МБ;
+   превью — круглое, отправка — через тот же uploadMediaFile с
+   kind="video_note" и тот же dmFile/supFile, что у загрузки файла. */
+const VIDEO_NOTE_MIME_TYPES = ["video/mp4;codecs=avc1.42E01E,mp4a.40.2", "video/mp4;codecs=avc1", "video/mp4"];
+const VIDEO_NOTE_MAX_MS = 60 * 1000;
+function pickVideoNoteMime(){
+  if (typeof MediaRecorder === "undefined") return null;
+  for (let i = 0; i < VIDEO_NOTE_MIME_TYPES.length; i++) {
+    try { if (MediaRecorder.isTypeSupported(VIDEO_NOTE_MIME_TYPES[i])) return VIDEO_NOTE_MIME_TYPES[i]; } catch(e) {}
+  }
+  return "";
+}
+function makeVideoNoteRecorder(prefix, setFile){
+  const btn = $("btn-" + prefix + "-videonote");
+  const msgEl = $(prefix + "-videonote-msg");
+  const preview = $(prefix + "-videonote-preview");
+  let rec = null, chunks = [], timer = null, startedAt = 0, stream = null, blobUrl = null, mime = null, suppressNext = false;
+  function clearPreview(){
+    if (blobUrl) { try { URL.revokeObjectURL(blobUrl); } catch(e) {} blobUrl = null; }
+    try { preview.pause(); } catch(e) {}
+    try { preview.srcObject = null; } catch(e) {}
+    preview.removeAttribute("src");
+    preview.classList.add("hidden");
+  }
+  function stopTracks(){
+    if (stream) { stream.getTracks().forEach(function(t){ try { t.stop(); } catch(e) {} }); stream = null; }
+  }
+  function resetBtn(){
+    btn.textContent = "⭕ Записать кружок";
+    btn.disabled = false;
+  }
+  function stopPeer(){
+    const peer = mediaRecs[prefix] && mediaRecs[prefix].voice;
+    if (peer) { peer.stop(true); peer.clearPreview(); }
+  }
+  async function start(){
+    if (rec) return;
+    stopPeer();
+    const m = pickVideoNoteMime();
+    if (m === null) { msgEl.textContent = "Запись кружка не поддерживается этим браузером"; return; }
+    if (!m) { msgEl.textContent = "Этот браузер не пишет видео в mp4 — кружок можно только загрузить файлом (.mp4, до 60 с)"; return; }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { msgEl.textContent = "Камера недоступна — откройте админку по HTTPS"; return; }
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({audio: true, video: {width: {ideal: 480}, height: {ideal: 480}, aspectRatio: 1, facingMode: "user"}});
+    } catch(e) {
+      msgEl.textContent = "Нет доступа к камере — разрешите доступ в браузере";
+      return;
+    }
+    mime = m;
+    chunks = [];
+    try {
+      rec = new MediaRecorder(stream, {mimeType: mime, videoBitsPerSecond: 1000000, audioBitsPerSecond: 64000});
+    } catch(e) {
+      stopTracks();
+      msgEl.textContent = "Не удалось начать запись";
+      return;
+    }
+    rec.ondataavailable = function(e){ if (e.data && e.data.size) chunks.push(e.data); };
+    rec.onstop = async function(){
+      if (timer) { clearInterval(timer); timer = null; }
+      stopTracks();
+      resetBtn();
+      const blobMime = (rec && rec.mimeType) || mime || "";
+      const blob = new Blob(chunks, {type: blobMime});
+      chunks = [];
+      const wasSuppressed = suppressNext;
+      suppressNext = false;
+      rec = null;
+      if (wasSuppressed) return;
+      if (!blob.size) { msgEl.textContent = "Пустая запись — попробуйте ещё раз"; return; }
+      const file = new File([blob], "video_note.mp4", {type: "video/mp4"});
+      clearPreview();
+      blobUrl = URL.createObjectURL(blob);
+      preview.src = blobUrl;
+      preview.classList.remove("hidden");
+      try { preview.play(); } catch(e) {}
+      const up = await uploadMediaFile(file, msgEl, "video_note");
+      if (!up) { clearPreview(); return; }
+      $(prefix + "-video-note").checked = true;
+      setFile(up);
+    };
+    rec.start();
+    startedAt = Date.now();
+    btn.textContent = "⏹ Стоп (0:00)";
+    msgEl.textContent = "Идёт запись кружка…";
+    // Живое круглое превью камеры.
+    clearPreview();
+    try { preview.srcObject = stream; preview.play(); } catch(e) {}
+    preview.classList.remove("hidden");
+    // Запись заменяет прикреплённый файл: чистим его состояние сразу,
+    // чтобы после стопа в отправку ушёл именно кружок.
+    $(prefix + "-file").value = "";
+    $(prefix + "-file-msg").textContent = "";
+    setFile(null);
+    timer = setInterval(function(){
+      const el = Date.now() - startedAt;
+      btn.textContent = "⏹ Стоп (" + fmtVoiceTime(el) + ")";
+      if (el >= VIDEO_NOTE_MAX_MS) stop();
+    }, 500);
+  }
+  function stop(silent){
+    if (rec && rec.state !== "inactive") {
+      if (silent) suppressNext = true;
+      try { rec.stop(); } catch(e) { suppressNext = false; }
+    }
+  }
+  btn.onclick = function(){ if (rec) stop(); else start(); };
+  mediaRecs[prefix] = mediaRecs[prefix] || {};
+  mediaRecs[prefix].videoNote = {stop: stop, clearPreview: clearPreview};
+  if (!pickVideoNoteMime()) btn.style.display = "none";
   return {stop: stop, clearPreview: clearPreview, isRecording: function(){ return !!rec; }};
 }
 let dmFile = null;
 const dmVoice = makeVoiceRecorder("dm", function(f){ dmFile = f; });
+const dmVideoNote = makeVideoNoteRecorder("dm", function(f){ dmFile = f; });
 $("dm-file").onchange = async function(){
   const f = $("dm-file").files && $("dm-file").files[0];
   if (!f) return;
-  dmVoice.clearPreview();
+  dmVoice.stop(true); dmVoice.clearPreview();
+  dmVideoNote.stop(true); dmVideoNote.clearPreview();
   if (!f.type || !f.type.startsWith("video/")) $("dm-video-note").checked = false;
   dmFile = await uploadMediaFile(f, $("dm-file-msg"), $("dm-video-note").checked ? "video_note" : null);
   if (!dmFile) { $("dm-file").value = ""; $("dm-video-note").checked = false; }
 };
 $("btn-dm-file-del").onclick = function(){
-  dmVoice.stop(); dmVoice.clearPreview();
+  dmVoice.stop(true); dmVoice.clearPreview();
+  dmVideoNote.stop(true); dmVideoNote.clearPreview();
   dmFile = null; $("dm-file").value = ""; $("dm-video-note").checked = false; $("dm-file-msg").textContent = "Файл убран";
 };
 $("btn-dm").onclick = withSpin($("btn-dm"), async function(){
@@ -1999,7 +2140,7 @@ $("btn-dm").onclick = withSpin($("btn-dm"), async function(){
   $("dm-msg").textContent = r.status === 200
     ? (DM_VIA_TEXT[r.data.via] || "Отправлено")
     : ("Ошибка: " + (r.data.error || r.status));
-  if (r.status === 200) { toast("Сообщение отправлено", "ok"); $("dm-text").value = ""; dmFile = null; $("dm-file").value = ""; $("dm-video-note").checked = false; $("dm-file-msg").textContent = ""; dmVoice.clearPreview(); }
+  if (r.status === 200) { toast("Сообщение отправлено", "ok"); $("dm-text").value = ""; dmFile = null; $("dm-file").value = ""; $("dm-video-note").checked = false; $("dm-file-msg").textContent = ""; dmVoice.clearPreview(); dmVideoNote.clearPreview(); }
 });
 $("btn-gift").onclick = withSpin($("btn-gift"), async function(){
   const body = {amount: parseInt($("gift-amount").value || "0", 10), period_seconds: parseInt($("gift-seconds").value || "0", 10)};
@@ -6010,16 +6151,19 @@ function supMsgMedia(m){
 $("btn-sup-open").onclick = openTopic;
 let supFile = null;
 const supVoice = makeVoiceRecorder("sup", function(f){ supFile = f; });
+const supVideoNote = makeVideoNoteRecorder("sup", function(f){ supFile = f; });
 $("sup-file").onchange = async function(){
   const f = $("sup-file").files && $("sup-file").files[0];
   if (!f) return;
-  supVoice.clearPreview();
+  supVoice.stop(true); supVoice.clearPreview();
+  supVideoNote.stop(true); supVideoNote.clearPreview();
   if (!f.type || !f.type.startsWith("video/")) $("sup-video-note").checked = false;
   supFile = await uploadMediaFile(f, $("sup-file-msg"), $("sup-video-note").checked ? "video_note" : null);
   if (!supFile) { $("sup-file").value = ""; $("sup-video-note").checked = false; }
 };
 $("btn-sup-file-del").onclick = function(){
-  supVoice.stop(); supVoice.clearPreview();
+  supVoice.stop(true); supVoice.clearPreview();
+  supVideoNote.stop(true); supVideoNote.clearPreview();
   supFile = null; $("sup-file").value = ""; $("sup-video-note").checked = false; $("sup-file-msg").textContent = "Файл убран";
 };
 $("btn-sup-reply").onclick = withSpin($("btn-sup-reply"), async function(){
@@ -6029,7 +6173,7 @@ $("btn-sup-reply").onclick = withSpin($("btn-sup-reply"), async function(){
   const r = await api("/support/topics/" + id + "/reply", {method: "POST", headers: {"X-CSRF-Token": csrf()},
     body: JSON.stringify(body)});
   $("sup-msg").textContent = r.status === 200 ? ("Отправлено (" + (r.data.delivered_via || "?") + ")" + (r.data.reopened ? " · обращение переоткрыто" : "")) : ("Ошибка: " + (r.data.error || r.status));
-  if (r.status === 200) { $("sup-text").value = ""; supFile = null; $("sup-file").value = ""; $("sup-video-note").checked = false; $("sup-file-msg").textContent = ""; supVoice.clearPreview(); toast("Ответ отправлен", "ok"); openTopic(); loadTopics(); }
+  if (r.status === 200) { $("sup-text").value = ""; supFile = null; $("sup-file").value = ""; $("sup-video-note").checked = false; $("sup-file-msg").textContent = ""; supVoice.clearPreview(); supVideoNote.clearPreview(); toast("Ответ отправлен", "ok"); openTopic(); loadTopics(); }
 });
 $("btn-sup-close").onclick = withSpin($("btn-sup-close"), async function(){
   const id = $("sup-user").value;

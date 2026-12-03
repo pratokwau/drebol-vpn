@@ -1453,6 +1453,89 @@ def _webp_dimensions(data):
     return None
 
 
+def _is_mp4(data):
+    """Настоящий ли mp4: файл начинается с бокса ftyp."""
+    return len(data) >= 8 and data[4:8] == b"ftyp"
+
+
+def _mp4_duration(data):
+    """Длительность mp4 в секундах по боксу mvhd; None — не mp4 или
+    длительность неизвестна (нет moov/mvhd, версия mvhd > 1,
+    timescale 0 или длительность 0).
+
+    Чистый парсер боксов, без ffmpeg: ftyp в начале, затем обход
+    боксов верхнего уровня (с учётом 64-битных размеров) до moov,
+    внутри — mvhd (версии 0 и 1). Длительность 0 бывает у
+    фрагментированного mp4 без итоговой длины — такие файлы решает
+    Telegram, а не мы."""
+    if not _is_mp4(data):
+        return None
+    boxes = data
+    pos = 0
+    n = len(boxes)
+    moov = None
+    while pos + 8 <= n:
+        size = int.from_bytes(boxes[pos:pos + 4], "big")
+        typ = boxes[pos + 4:pos + 8]
+        if size == 1:
+            if pos + 16 > n:
+                break
+            size = int.from_bytes(boxes[pos + 8:pos + 16], "big")
+            hdr = 16
+        elif size == 0:
+            size = n - pos
+            hdr = 8
+        else:
+            hdr = 8
+        if size < hdr or pos + size > n:
+            break
+        if typ == b"moov":
+            moov = boxes[pos + hdr:pos + size]
+            break
+        pos += size
+    if moov is None:
+        return None
+    pos = 0
+    n = len(moov)
+    while pos + 8 <= n:
+        size = int.from_bytes(moov[pos:pos + 4], "big")
+        typ = moov[pos + 4:pos + 8]
+        if size == 1:
+            if pos + 16 > n:
+                break
+            size = int.from_bytes(moov[pos + 8:pos + 16], "big")
+            hdr = 16
+        elif size == 0:
+            size = n - pos
+            hdr = 8
+        else:
+            hdr = 8
+        if size < hdr or pos + size > n:
+            break
+        if typ == b"mvhd":
+            payload = moov[pos + hdr:pos + size]
+            if len(payload) < 4:
+                return None
+            version = payload[0]
+            if version == 0:
+                if len(payload) < 20:
+                    return None
+                timescale = int.from_bytes(payload[12:16], "big")
+                duration = int.from_bytes(payload[16:20], "big")
+            elif version == 1:
+                if len(payload) < 32:
+                    return None
+                timescale = int.from_bytes(payload[20:24], "big")
+                duration = int.from_bytes(payload[24:32], "big")
+            else:
+                return None
+            if not timescale or not duration:
+                return None
+            return duration / timescale
+        pos += size
+    return None
+
+
 # --- WebM(Opus) -> Ogg(Opus): запись голосового из браузера -------------
 # MediaRecorder в Chrome/Edge пишет только audio/webm, а send_voice
 # принимает только Ogg Opus. На сервере бота нет ffmpeg, поэтому
@@ -1811,7 +1894,9 @@ async def _upload_photo(request, audit_action):
     send_animation, webp — send_sticker, ogg/opus — send_voice,
     webm(Opus) из браузера — ремукс в Ogg и тоже send_voice (не
     распарсился — как аудио/видео), видео с kind=video_note —
-    send_video_note). Поле kind — текстовое,
+    send_video_note, но только настоящий mp4 до 60 с: другой формат —
+    400 bad_video_note_format, дольше 60 с — 400
+    bad_video_note_duration). Поле kind — текстовое,
     только "video"/"video_note", шлётся до файла, на не-видео
     игнорируется. Ответ: {ok, file_id,
     photo_file_id (алиас для фото), file_type:
@@ -1910,6 +1995,18 @@ async def _upload_photo(request, audit_action):
             return web.json_response({"error": "bad_sticker"}, status=400)
         if max(dims) != 512 or min(dims) < 1:
             return web.json_response({"error": "bad_sticker_dims"},
+                                     status=400)
+    if is_video_note and not is_voice:
+        # Кружок — только настоящий mp4 до 60 с: другой формат или
+        # длинное видео Telegram отклонит малопонятной ошибкой (502),
+        # а так — честная 400 сразу. Длительность неизвестна
+        # (фрагментированный mp4 без mvhd) — решает Telegram.
+        if not _is_mp4(bytes(data)):
+            return web.json_response({"error": "bad_video_note_format"},
+                                     status=400)
+        dur = _mp4_duration(bytes(data))
+        if dur is not None and dur > 60:
+            return web.json_response({"error": "bad_video_note_duration"},
                                      status=400)
     bot = _admin.get_bot()
     if bot is None:
