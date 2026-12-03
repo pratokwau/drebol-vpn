@@ -1722,10 +1722,25 @@ body.tg-fullscreen .tabs { top:96px; }
  // Продление: тарифы, счёт, ожидание подтверждения. Подтверждение
  // приходит колбэком Platega, а опрос — страховка: страница опрашивает
  // статус счёта каждые 10 секунд, пока ждёт.
+ // Опросы оплаты — у каждого потока свой таймер и свой id счёта:
+ // общий renewTimer на три опроса убивал чужой опрос (старт подарка —
+ // опрос продления, loadRenew — все опросы). Образец — devTimer/
+ // stopDevPoll у покупки мест. Guard id не даёт повторному «Проверить»
+ // плодить вторую цепочку опроса того же счёта.
  var renewTimer = null;
+ var giftTimer = null;
+ var buyTimer = null;
+ var renewPollId = null;
+ var giftPollId = null;
+ var buyPollId = null;
  var renewPayUrl = "";
  var pendingPayUrl = "";
- function stopRenewPoll() { if (renewTimer) { clearTimeout(renewTimer); renewTimer = null; } }
+ // Остановка опроса сбрасывает и id счёта: иначе guard в poll* считал бы
+ // остановленный опрос всё ещё идущим и блокировал его возобновление
+ // после перерисовки (loadGift при giftWait).
+ function stopRenewPoll() { if (renewTimer) { clearTimeout(renewTimer); renewTimer = null; } renewPollId = null; }
+ function stopGiftPoll() { if (giftTimer) { clearTimeout(giftTimer); giftTimer = null; } giftPollId = null; }
+ function stopBuyPoll() { if (buyTimer) { clearTimeout(buyTimer); buyTimer = null; } buyPollId = null; }
  function openPay(url) {
    if (tg && tg.openLink) { tg.openLink(url); }
    else { window.open(url, "_blank"); }
@@ -1821,7 +1836,7 @@ body.tg-fullscreen .tabs { top:96px; }
        html += '<div style="display:flex;gap:8px;align-items:flex-end;margin:4px 0 10px">' +
                '<label class="field" style="flex:1;margin:0">Промокод' +
                '<input type="text" id="promo-input" placeholder="Введите код" autocomplete="off"></label>' +
-               '<button class="btn btn-ghost" type="button" style="flex:0 0 auto;width:auto" onclick="applyPromo()">Применить</button></div>';
+               '<button class="btn btn-ghost" type="button" id="promo-apply-btn" style="flex:0 0 auto;width:auto" onclick="applyPromo()">Применить</button></div>';
      }
      if (d.devices && d.devices.price && d.devices.max > 0) {
        html += '<div id="renew-devices">' + renewDevicesInner(d.devices) + "</div>";
@@ -1864,12 +1879,21 @@ body.tg-fullscreen .tabs { top:96px; }
  // применённый код становится pending и учитывается в ценах тарифов.
  // Подарочные дни начисляются сразу, как в боте: тост о подарке
  // и полная перезагрузка — профиль покажет новый срок.
+ // Двойной тап по промокоду — два POST (дни начисляются сразу):
+ // блокируем кнопку и флаг на время запроса, как buyDevices().
+ var promoBusy = false;
  function applyPromo() {
    var inp = document.getElementById("promo-input");
    var code = inp ? inp.value.trim() : "";
    if (!code) { toast("Введите промокод"); return; }
+   if (promoBusy) { return; }
+   promoBusy = true;
+   var btn = document.getElementById("promo-apply-btn");
+   if (btn) { btn.disabled = true; }
+   function disarm() { promoBusy = false; if (btn) { btn.disabled = false; } }
    api("/api/promo/apply", {method: "POST", body: JSON.stringify({code: code})})
      .then(function (r) {
+       disarm();
        if (r.status === 200) {
          haptic();
          if (r.data.kind === "days") {
@@ -1890,14 +1914,17 @@ body.tg-fullscreen .tabs { top:96px; }
          ? String(r.data.message).replace(/^❌\s*/, "") : "Промокод не подошёл.";
        toast(msg);
      })
-     .catch(function () { haptic("error"); toast("Не получилось — попробуйте позже."); });
+     .catch(function () { disarm(); haptic("error"); toast("Не получилось — попробуйте позже."); });
  }
  function removePromo() {
+   if (promoBusy) { return; }
+   promoBusy = true;
    // Как applyPromo рядом: тост «убран» — только при 200; при техработах
    // и неподписке на канал — перезагрузка как в applyPromo, при прочих
    // ошибках — честный тост, а перерисовка покажет реальное состояние.
    api("/api/promo/remove", {method: "POST", body: "{}"})
      .then(function (r) {
+       promoBusy = false;
        if (r.status === 200) { toast("Промокод убран"); loadRenew(); return; }
        if (r.data && r.data.error === "maintenance") { load(true); return; }
        if (r.data && r.data.error === "not_subscribed") { load(true); return; }
@@ -1906,6 +1933,7 @@ body.tg-fullscreen .tabs { top:96px; }
        loadRenew();
      })
      .catch(function () {
+       promoBusy = false;
        haptic("error");
        toast("Не получилось убрать промокод — попробуйте позже.");
        loadRenew();
@@ -1952,16 +1980,23 @@ body.tg-fullscreen .tabs { top:96px; }
      });
  }
  function pollPayment(id, tries) {
+   // Повторный «Проверить» того же счёта — no-op: второй цепочки опроса
+   // не будет (двойной клик плодил два опроса, они перетирали общий
+   // renewTimer друг друга).
+   if (renewPollId === id) { return; }
    stopRenewPoll();
+   renewPollId = id;
    api("/api/payment?id=" + id).then(function (r) {
      var box = document.getElementById("renew-wait");
      if (r.status !== 200) {
+       if (renewPollId === id) { renewPollId = null; }
        if (box) { box.innerHTML = '<p class="card-sub">Не удалось проверить статус. Попробуйте позже.</p>' +
          '<div class="stack" style="margin-top:10px"><button class="btn btn-ghost" type="button" onclick="pollPayment(' + id + ', 90)">Проверить</button></div>'; }
        return;
      }
      var st = r.data.status;
      if (st === "paid" || st === "refund_pending") {
+       if (renewPollId === id) { renewPollId = null; }
        if (box) { box.innerHTML = '<p class="card-sub">✅ Оплата прошла! Обновляем данные…</p>'; }
        toast("Оплата прошла — подписка продлена"); haptic();
        load(true);
@@ -1969,19 +2004,27 @@ body.tg-fullscreen .tabs { top:96px; }
      }
      if (st === "canceled" || st === "cancelled" || st === "expired" || st === "error" ||
          st === "refunded" || st === "chargebacked") {
+       if (renewPollId === id) { renewPollId = null; }
        if (box) { box.innerHTML = '<p class="card-sub">Счёт не оплачен. Создайте новый счёт.</p>' +
          '<button class="btn btn-ghost" type="button" onclick="loadRenew()">К тарифам</button>'; }
        return;
      }
      if (tries <= 0) {
+       if (renewPollId === id) { renewPollId = null; }
        if (box) { box.innerHTML = '<p class="card-sub">Пока не оплачено. Если вы уже оплатили, ' +
          'подождите немного и нажмите «Проверить».</p>' +
          '<button class="btn btn-ghost" type="button" onclick="pollPayment(' + id + ', 90)">Проверить</button>'; }
        return;
      }
-     renewTimer = setTimeout(function () { pollPayment(id, tries - 1); }, 10000);
+     // Вытесненная цепочка (начался опрос другого счёта) тихо умирает:
+     // не перепланируем чужой таймер.
+     if (renewPollId === id) {
+       renewTimer = setTimeout(function () { renewPollId = null; pollPayment(id, tries - 1); }, 10000);
+     }
    }).catch(function () {
-     renewTimer = setTimeout(function () { pollPayment(id, tries - 1); }, 10000);
+     if (renewPollId === id) {
+       renewTimer = setTimeout(function () { renewPollId = null; pollPayment(id, tries - 1); }, 10000);
+     }
    });
  }
 
@@ -2001,6 +2044,15 @@ body.tg-fullscreen .tabs { top:96px; }
    // Так ссылка переживает любую перерисовку кабинета. typeof —
    // защита от извлечения loadGift без топ-level var.
    if (typeof giftPaid !== "undefined" && giftPaid) { body.innerHTML = '<div id="gift-wait">' + giftPaidHtml(giftPaid.id, giftPaid.url) + '</div>'; return; }
+   // Ожидание оплаты переживает перерисовку: рисуем тот же экран
+   // ожидания и возобновляем опрос (guard в pollGift не даст второй
+   // цепочки, если опрос каким-то образом ещё идёт).
+   if (typeof giftWait !== "undefined" && giftWait) {
+     giftPayUrl = giftWait.url || "";
+     body.innerHTML = '<div id="gift-wait">' + giftWaitHtml(giftWait.amount, giftWait.url) + '</div>';
+     pollGift(giftWait.id, 90);
+     return;
+   }
    giftTariffs = {}; giftTariff = null; giftRcpt = null; giftPayUrl = "";
    api("/api/gift-options").then(function (r) {
      if (mntErr(r, body)) { return; }
@@ -2042,7 +2094,7 @@ body.tg-fullscreen .tabs { top:96px; }
      '<div style="display:flex;gap:8px;align-items:flex-end;margin:4px 0 10px">' +
      '<label class="field" style="flex:1;margin:0">Кому дарим' +
      '<input type="text" id="gift-target" placeholder="@ник друга или TG ID" autocomplete="off"></label>' +
-     '<button class="btn btn-ghost" type="button" style="flex:0 0 auto;width:auto" onclick="resolveGift()">Найти</button></div>' +
+     '<button class="btn btn-ghost" type="button" id="gift-find-btn" style="flex:0 0 auto;width:auto" onclick="resolveGift()">Найти</button></div>' +
      '<div id="gift-confirm"></div>' +
      '<p class="card-sub"><a href="#" onclick="loadGift();return false" style="color:var(--ink)">← Выбрать другой срок</a></p>';
    var inp = document.getElementById("gift-target");
@@ -2053,9 +2105,14 @@ body.tg-fullscreen .tabs { top:96px; }
    var target = inp ? inp.value.trim() : "";
    var box = document.getElementById("gift-confirm");
    if (!target || !giftTariff) { return; }
+   // Двойной тап — два резолва: блокируем кнопку на время запроса.
+   var btn = document.getElementById("gift-find-btn");
+   if (btn && btn.disabled) { return; }
+   if (btn) { btn.disabled = true; }
    if (box) { box.innerHTML = '<p class="card-sub">Ищем…</p>'; }
    api("/api/gift/resolve", {method: "POST", body: JSON.stringify({target: target})})
      .then(function (r) {
+       if (btn) { btn.disabled = false; }
        if (r.status !== 200) {
          if (mntErr(r, box)) { return; }
          var msg = "Не нашли такого пользователя — проверьте ник и попробуйте ещё раз.";
@@ -2083,6 +2140,7 @@ body.tg-fullscreen .tabs { top:96px; }
        if (box) { box.innerHTML = h; }
      })
      .catch(function () {
+       if (btn) { btn.disabled = false; }
        if (box) { box.innerHTML = '<p class="card-sub">Не получилось — попробуйте позже.</p>'; }
      });
  }
@@ -2107,12 +2165,8 @@ body.tg-fullscreen .tabs { top:96px; }
          return;
        }
        giftPayUrl = r.data.url;
-       body.innerHTML = '<div id="gift-wait"><p class="card-sub">Счёт на <b style="color:var(--ink)">' +
-         esc(fmtMoney(r.data.amount)) + "</b> готов. Оплатите его — подписка откроется у друга, " +
-         "обычно в течение минуты.</p>" +
-         '<button class="btn btn-main" type="button" onclick="openPay(giftPayUrl)">Оплатить</button>' +
-         '<div class="stack" style="margin-top:10px"><button class="btn btn-ghost" type="button" onclick="stopRenewPoll();loadGift()">← К подаркам</button></div>' +
-         '<p class="card-sub" style="margin-top:10px;font-size:12px">Оплачивая, вы соглашаетесь с <a href="/terms/" target="_blank" rel="noopener">Пользовательским соглашением</a> и <a href="/privacy/" target="_blank" rel="noopener">Политикой конфиденциальности</a></p></div>';
+       giftWait = {id: r.data.payment_id, amount: r.data.amount, url: r.data.url};
+       body.innerHTML = '<div id="gift-wait">' + giftWaitHtml(r.data.amount, r.data.url) + '</div>';
        openPay(r.data.url);
        pollGift(r.data.payment_id, 90);
      })
@@ -2126,6 +2180,24 @@ body.tg-fullscreen .tabs { top:96px; }
  // обновление). Поэтому держим её в переменной, а loadGift() при её
  // наличии рисует экран успеха вместо тарифов.
  var giftPaid = null;
+ // Ожидание оплаты подарка — состояние для перерисовки (load(true) по
+ // visibilitychange, ручное обновление), как giftPaid у оплаченного:
+ // без него возврат из платёжного приложения стирал экран ожидания
+ // вместе с опросом, а восстановить его было нечем — у подарка нет
+ // backend-pending, как у продления/покупки.
+ var giftWait = null;
+ function giftWaitHtml(amount, url) {
+   // Один шаблон экрана ожидания на создание счёта (giftPay) и на
+   // восстановление после перерисовки (loadGift). Кнопка назад —
+   // giftBack(): он же сбрасывает giftWait.
+   return '<p class="card-sub">Счёт на <b style="color:var(--ink)">' +
+     esc(fmtMoney(amount)) + "</b> готов. Оплатите его — подписка откроется у друга, " +
+     "обычно в течение минуты.</p>" +
+     '<button class="btn btn-main" type="button" onclick="openPay(giftPayUrl)">Оплатить</button>' +
+     '<div class="stack" style="margin-top:10px"><button class="btn btn-ghost" type="button" onclick="giftBack()">← К подаркам</button></div>' +
+     '<p class="card-sub" style="margin-top:10px;font-size:12px">Оплачивая, вы соглашаетесь с <a href="/terms/" target="_blank" rel="noopener">Пользовательским соглашением</a> и <a href="/privacy/" target="_blank" rel="noopener">Политикой конфиденциальности</a></p>';
+ }
+ function giftBack() { giftWait = null; stopGiftPoll(); loadGift(); }
  function giftPaidHtml(id, url) {
    // Экран подтверждения обещает ссылку «у вас на экране» —
    // она здесь: бэкенд отдаёт gift_url, когда подписка
@@ -2145,16 +2217,21 @@ body.tg-fullscreen .tabs { top:96px; }
  }
  function giftPaidBack() { giftPaid = null; loadGift(); }
  function pollGift(id, tries) {
-   stopRenewPoll();
+   if (giftPollId === id) { return; }
+   stopGiftPoll();
+   giftPollId = id;
    api("/api/payment?id=" + id).then(function (r) {
      var box = document.getElementById("gift-wait");
      if (r.status !== 200) {
+       if (giftPollId === id) { giftPollId = null; }
        if (box) { box.innerHTML = '<p class="card-sub">Не удалось проверить статус. Попробуйте позже.</p>' +
          '<div class="stack" style="margin-top:10px"><button class="btn btn-ghost" type="button" onclick="pollGift(' + id + ', 90)">Проверить</button></div>'; }
        return;
      }
      var st = r.data.status;
      if (st === "paid" || st === "refund_pending") {
+       if (giftPollId === id) { giftPollId = null; }
+       giftWait = null;
        giftPaid = {id: id, url: r.data.gift_url || null};
        // Без load(true): данные дарителя от подарка не меняются, а
        // перерисовка стирает экран со ссылкой. Если коробка уже
@@ -2167,19 +2244,28 @@ body.tg-fullscreen .tabs { top:96px; }
      }
      if (st === "canceled" || st === "cancelled" || st === "expired" || st === "error" ||
          st === "refunded" || st === "chargebacked") {
+       if (giftPollId === id) { giftPollId = null; }
+       giftWait = null;
        if (box) { box.innerHTML = '<p class="card-sub">Счёт не оплачен. Создайте новый счёт.</p>' +
          '<button class="btn btn-ghost" type="button" onclick="loadGift()">К подаркам</button>'; }
        return;
      }
      if (tries <= 0) {
+       if (giftPollId === id) { giftPollId = null; }
+       // giftWait не сбрасываем: перерисовка покажет экран ожидания
+       // снова и возобновит опрос, а не тарифы.
        if (box) { box.innerHTML = '<p class="card-sub">Пока не оплачено. Если вы уже оплатили, ' +
          'подождите немного и нажмите «Проверить».</p>' +
          '<button class="btn btn-ghost" type="button" onclick="pollGift(' + id + ', 90)">Проверить</button>'; }
        return;
      }
-     renewTimer = setTimeout(function () { pollGift(id, tries - 1); }, 10000);
+     if (giftPollId === id) {
+       giftTimer = setTimeout(function () { giftPollId = null; pollGift(id, tries - 1); }, 10000);
+     }
    }).catch(function () {
-     renewTimer = setTimeout(function () { pollGift(id, tries - 1); }, 10000);
+     if (giftPollId === id) {
+       giftTimer = setTimeout(function () { giftPollId = null; pollGift(id, tries - 1); }, 10000);
+     }
    });
  }
  // Ссылка подарка: бэкенд отдаёт её в /api/payment, когда подписка
@@ -2228,10 +2314,15 @@ body.tg-fullscreen .tabs { top:96px; }
    SUB_RETRY = retry || "load";
    return subscribeHtml(channelUrl);
  }
+ var subCheckBusy = false;
  function checkSubscribed() {
+   // Двойной тап — две проверки подряд: флаг на время запроса.
+   if (subCheckBusy) { return; }
+   subCheckBusy = true;
    var note = document.getElementById("sub-check-note");
    if (note) { note.innerHTML = '<p class="card-sub">Проверяем…</p>'; }
    api("/api/subscribe-status").then(function (r) {
+     subCheckBusy = false;
      if (r.status === 200 && r.data.subscribed) {
        window.CHANNEL = {force_subscribe: !!r.data.force_subscribe, subscribed: true,
                          channel_url: r.data.channel_url || ""};
@@ -2242,6 +2333,7 @@ body.tg-fullscreen .tabs { top:96px; }
      if (note) { note.innerHTML = '<p class="card-sub">🤔 Пока не видим вашу подписку на канал. Подпишитесь по кнопке выше и нажмите «✅ Я подписался» ещё раз.</p>'; }
      haptic("error");
    }).catch(function () {
+     subCheckBusy = false;
      if (note) { note.innerHTML = '<p class="card-sub">Не получилось проверить — попробуйте ещё раз.</p>'; }
      haptic("error");
    });
@@ -2318,7 +2410,7 @@ body.tg-fullscreen .tabs { top:96px; }
        if (featureOff("trial")) {
          html += '<p class="card-sub">⏸ Пробный период временно недоступен.</p>';
        } else {
-         html += '<div class="stack"><button class="btn btn-main" type="button" onclick="trialRequest()">Получить пробный период</button></div>';
+         html += '<div class="stack"><button class="btn btn-main" type="button" id="trial-btn" onclick="trialRequest()">Получить пробный период</button></div>';
        }
        html += '<div id="trial-note"></div>';
      } else if (!d.presets_ready) {
@@ -2354,6 +2446,13 @@ body.tg-fullscreen .tabs { top:96px; }
    });
  }
  function trialRequest() {
+   // Двойной тап — два запроса на триал (бэкенд неидемпотентен:
+   // обе проверки проходят до коммита первой): блокируем кнопку
+   // на время запроса, как buyDevices() у мест.
+   var btn = document.getElementById("trial-btn");
+   if (btn && btn.disabled) { return; }
+   if (btn) { btn.disabled = true; }
+   function arm() { if (btn) { btn.disabled = false; } }
    var note = document.getElementById("trial-note");
    if (note) { note.innerHTML = '<p class="card-sub">Отправляем…</p>'; }
    api("/api/trial/request", {method: "POST", body: "{}"})
@@ -2371,12 +2470,14 @@ body.tg-fullscreen .tabs { top:96px; }
        }
        if (r.status === 200 && r.data.status === "pending") {
          if (note) { note.innerHTML = '<p class="card-sub">⏳ Запрос уже у нас — пришлём уведомление, как только одобрим.</p>'; }
+         arm();
          return;
        }
-       if (mntErr(r, note)) { haptic("error"); return; }
+       if (mntErr(r, note)) { haptic("error"); arm(); return; }
        if (r.data && r.data.error === "not_subscribed") {
          if (note) { note.innerHTML = subscribeBox("loadBuy", r.data.channel_url); }
          haptic("error");
+         arm();
          return;
        }
        var msg = "Не получилось — попробуйте позже.";
@@ -2384,10 +2485,12 @@ body.tg-fullscreen .tabs { top:96px; }
        else if (r.data && r.data.error === "has_sub") { msg = "У вас уже есть подписка."; }
        if (note) { note.innerHTML = '<p class="card-sub">' + msg + "</p>"; }
        haptic("error");
+       arm();
      })
      .catch(function () {
        if (note) { note.innerHTML = '<p class="card-sub">Не получилось — попробуйте позже.</p>'; }
        haptic("error");
+       arm();
      });
  }
  function buyPay(tariffId) {
@@ -2416,7 +2519,7 @@ body.tg-fullscreen .tabs { top:96px; }
          esc(fmtMoney(r.data.amount)) + "</b> готов. Оплатите его — подписка откроется сама, " +
          "обычно в течение минуты.</p>" +
          '<button class="btn btn-main" type="button" onclick="openPay(buyPayUrl)">Оплатить</button>' +
-         '<div class="stack" style="margin-top:10px"><button class="btn btn-ghost" type="button" onclick="stopRenewPoll();loadBuy()">← К тарифам</button></div>' +
+         '<div class="stack" style="margin-top:10px"><button class="btn btn-ghost" type="button" onclick="stopBuyPoll();loadBuy()">← К тарифам</button></div>' +
          '<p class="card-sub" style="margin-top:10px;font-size:12px">Оплачивая, вы соглашаетесь с <a href="/terms/" target="_blank" rel="noopener">Пользовательским соглашением</a> и <a href="/privacy/" target="_blank" rel="noopener">Политикой конфиденциальности</a></p></div>';
        openPay(r.data.url);
        pollBuy(r.data.payment_id, 90);
@@ -2427,16 +2530,20 @@ body.tg-fullscreen .tabs { top:96px; }
      });
  }
  function pollBuy(id, tries) {
-   stopRenewPoll();
+   if (buyPollId === id) { return; }
+   stopBuyPoll();
+   buyPollId = id;
    api("/api/payment?id=" + id).then(function (r) {
      var box = document.getElementById("buy-wait");
      if (r.status !== 200) {
+       if (buyPollId === id) { buyPollId = null; }
        if (box) { box.innerHTML = '<p class="card-sub">Не удалось проверить статус. Попробуйте позже.</p>' +
          '<div class="stack" style="margin-top:10px"><button class="btn btn-ghost" type="button" onclick="pollBuy(' + id + ', 90)">Проверить</button></div>'; }
        return;
      }
      var st = r.data.status;
      if (st === "paid" || st === "refund_pending") {
+       if (buyPollId === id) { buyPollId = null; }
        if (box) { box.innerHTML = '<p class="card-sub">✅ Оплата прошла! Обновляем данные…</p>'; }
        toast("Оплата прошла — подписка оформлена"); haptic();
        load(true);
@@ -2444,19 +2551,25 @@ body.tg-fullscreen .tabs { top:96px; }
      }
      if (st === "canceled" || st === "cancelled" || st === "expired" || st === "error" ||
          st === "refunded" || st === "chargebacked") {
+       if (buyPollId === id) { buyPollId = null; }
        if (box) { box.innerHTML = '<p class="card-sub">Счёт не оплачен. Создайте новый счёт.</p>' +
          '<button class="btn btn-ghost" type="button" onclick="loadBuy()">К тарифам</button>'; }
        return;
      }
      if (tries <= 0) {
+       if (buyPollId === id) { buyPollId = null; }
        if (box) { box.innerHTML = '<p class="card-sub">Пока не оплачено. Если вы уже оплатили, ' +
          'подождите немного и нажмите «Проверить».</p>' +
          '<button class="btn btn-ghost" type="button" onclick="pollBuy(' + id + ', 90)">Проверить</button>'; }
        return;
      }
-     renewTimer = setTimeout(function () { pollBuy(id, tries - 1); }, 10000);
+     if (buyPollId === id) {
+       buyTimer = setTimeout(function () { buyPollId = null; pollBuy(id, tries - 1); }, 10000);
+     }
    }).catch(function () {
-     renewTimer = setTimeout(function () { pollBuy(id, tries - 1); }, 10000);
+     if (buyPollId === id) {
+       buyTimer = setTimeout(function () { buyPollId = null; pollBuy(id, tries - 1); }, 10000);
+     }
    });
  }
 
@@ -2573,6 +2686,8 @@ body.tg-fullscreen .tabs { top:96px; }
  var lastLoadAt = 0;
  function load(quiet) {
    stopRenewPoll();
+   stopGiftPoll();
+   stopBuyPoll();
    stopDevPoll();
    lastLoadAt = Date.now();
    if (quiet) { window.__cabScroll = window.scrollY; }
