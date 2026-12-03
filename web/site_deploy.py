@@ -1378,14 +1378,21 @@ body.tg-fullscreen .tabs { top:96px; }
  // Админская подписка — как экран «🪪 Админская подписка» в боте:
  // срок, трафик, живой статус из панели, ссылка с копированием.
  function adminSubCard(a) {
-   var mark = a.enabled === true ? pill("активна", "ok")
+   // Истёкшая админская — «закончилась» раньше проверки enabled:
+   // панель о сроке из базы не знает и может рапортовать enabled
+   // при прошедшей дате (как у платной в герое: статус — по датам).
+   var mark = a.status === "expired" ? pill("закончилась", "bad")
+            : a.enabled === true ? pill("активна", "ok")
             : a.enabled === false ? pill("отключена", "bad")
             : pill("статус неизвестен", "warn");
+   var sub = a.status === "expired"
+     ? '<p class="card-sub">Срок вышел — обратитесь к администратору, чтобы продлить подписку.</p>'
+     : '<p class="card-sub">Скопируйте ссылку и вставьте в приложение (INCY, Happ и др.).</p>';
    return '<div class="card">' + title("key", "Админская подписка") +
      '<div class="hero-head"><span class="plan">🪪 Служебная</span>' + mark + "</div>" +
      row("Действует до", esc(fmtDate(a.until) || a.until)) +
      row("Трафик", esc(a.traffic_text)) +
-     '<p class="card-sub">Скопируйте ссылку и вставьте в приложение (INCY, Happ и др.).</p>' +
+     sub +
      '<div class="link"><code>' + esc(a.url) + "</code>" +
      '<button class="copy" type="button" data-copy="' + esc(a.url) + '">Скопировать</button></div></div>';
  }

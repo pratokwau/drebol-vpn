@@ -444,8 +444,16 @@ async def profile(tg_id: int) -> dict:
                 a_enabled = bool(a_info.get("enabled", True))
         except Exception:
             a_enabled = None
+        # Срок админской может отставать от панели, как у платной:
+        # панель о дате из базы не знает — истёкшую показываем
+        # закончившейся, а не «активна». Только отображение: в БД
+        # ничего не пишется. end None — бессрочная/битая дата: active.
+        a_end = parse_sub_date(admin_row[6])
+        a_left = int((a_end - datetime.now()).total_seconds()) if a_end else 0
+        a_status = "expired" if a_end is not None and a_left <= 0 else "active"
         out["admin_subscription"] = {
             "id": admin_row[0],
+            "status": a_status,
             "until": str(admin_row[6] or ""),
             "traffic_text": f"{a_total} ГБ" if a_total > 0 else "безлимит",
             "enabled": a_enabled,
