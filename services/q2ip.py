@@ -56,6 +56,7 @@ HOST_PORTS: list[tuple[str, str, int]] = [
     ("Швеция — прямой", "se.balticway.space", 23522),
     ("Латвия — прямой", "lv.balticway.space", 44568),
     ("Германия-2 — прямой", "app.balticway.space", 34569),
+    ("Финляндия — прямой", "fi.balticway.space", 54568),
 ]
 
 _TIMEOUT = aiohttp.ClientTimeout(total=120)

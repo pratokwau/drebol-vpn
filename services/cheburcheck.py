@@ -73,6 +73,7 @@ DIRECT_HOSTS: list[tuple[str, str]] = [
     ("Швеция — прямой", "se.balticway.space"),
     ("Латвия — прямой", "lv.balticway.space"),
     ("Германия-2 — прямой", "app.balticway.space"),
+    ("Финляндия — прямой", "fi.balticway.space"),
 ]
 
 _TIMEOUT = aiohttp.ClientTimeout(total=30)
