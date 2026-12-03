@@ -1139,9 +1139,13 @@ body.tg-fullscreen .tabs { top:96px; }
    }
 
    var s = p.subscription;
-   var mark = s.status === "expired" ? pill("закончилась", "bad")
+   // enabled трёхзначный (как у админской в adminSubCard): панель молчит —
+  // «статус неизвестен», а не «активна» про замороженную подписку.
+  var mark = s.status === "expired" ? pill("закончилась", "bad")
             : s.status === "renewal" ? pill("ждёт оплаты", "warn")
-            : !s.enabled ? pill("на паузе", "warn") : pill("активна", "ok");
+            : s.enabled === true ? pill("активна", "ok")
+            : s.enabled === false ? pill("на паузе", "warn")
+            : pill("статус неизвестен", "warn");
    var plan = s.plan === "paid" ? '<span class="gem">💎</span> Премиум' : "🆓 Пробный период";
    // renewal — легаси-статус (миграция в core/database.py переводит
    // его в active): бот считает его живым, доступ не потерян —
@@ -1228,15 +1232,21 @@ body.tg-fullscreen .tabs { top:96px; }
 
    // Устройства: каждое можно отключить прямо здесь
    var devList = (p.devices || []).map(deviceRow).join("");
+   // Панель молчит — список неизвестен, а не пуст: честно пишем об этом,
+   // а не «Подключено: 0» (бэкенд отдаёт devices_ok).
+   var devHead = p.devices_ok === false
+     ? '<p class="card-sub">Не удалось получить список устройств — панель не ответила.</p>'
+     : '<p class="card-sub">Подключено: ' + (p.devices ? p.devices.length : 0) +
+       (s.devices_limit ? " из " + esc(s.devices_limit) : "") +
+       (s.devices_limit && p.devices && p.devices.length >= s.devices_limit
+         ? " · все места заняты" : "") + "</p>";
+   var devBody = p.devices_ok === false
+     ? '<button class="btn btn-ghost" type="button" onclick="load(true)">Обновить данные</button>'
+     : (devList ? '<div class="cols-2">' + devList + '</div>'
+        : '<p class="card-sub">Пока ни одного.</p>' +
+       '<button class="btn btn-ghost" type="button" onclick="showTab(\'sub\')">Как подключиться</button>');
    out.push('<div data-sec="devices"><div class="card">' + title("dev", "Мои устройства") +
-            '<p class="card-sub">Подключено: ' + (p.devices ? p.devices.length : 0) +
-            (s.devices_limit ? " из " + esc(s.devices_limit) : "") +
-            (s.devices_limit && p.devices && p.devices.length >= s.devices_limit
-              ? " · все места заняты" : "") + "</p>" +
-            (devList ? '<div class="cols-2">' + devList + '</div>'
-             : '<p class="card-sub">Пока ни одного.</p>' +
-            '<button class="btn btn-ghost" type="button" onclick="showTab(\'sub\')">Как подключиться</button>') +
-            devBuyBlock(s) + "</div></div>");
+            devHead + devBody + devBuyBlock(s) + "</div></div>");
 
    // Действия: перевыпуск ключа — как кнопка «Новый ключ» в боте
    if ((s.status === "active" || s.status === "renewal") && s.enabled && !featureOff("reissue")) {
@@ -1946,7 +1956,8 @@ body.tg-fullscreen .tabs { top:96px; }
    api("/api/payment?id=" + id).then(function (r) {
      var box = document.getElementById("renew-wait");
      if (r.status !== 200) {
-       if (box) { box.innerHTML = '<p class="card-sub">Не удалось проверить статус. Попробуйте позже.</p>'; }
+       if (box) { box.innerHTML = '<p class="card-sub">Не удалось проверить статус. Попробуйте позже.</p>' +
+         '<div class="stack" style="margin-top:10px"><button class="btn btn-ghost" type="button" onclick="pollPayment(' + id + ', 90)">Проверить</button></div>'; }
        return;
      }
      var st = r.data.status;
@@ -1985,6 +1996,11 @@ body.tg-fullscreen .tabs { top:96px; }
    var body = document.getElementById("gift-body");
    if (!body) { return; }
    if (needsSubscribe()) { body.innerHTML = subscribeBox("loadGift"); return; }
+   // Оплаченный подарок: экран успеха с ссылкой — вместо тарифов, пока
+   // человек сам не нажмёт «← К подаркам» (giftPaidBack сбрасывает).
+   // Так ссылка переживает любую перерисовку кабинета. typeof —
+   // защита от извлечения loadGift без топ-level var.
+   if (typeof giftPaid !== "undefined" && giftPaid) { body.innerHTML = '<div id="gift-wait">' + giftPaidHtml(giftPaid.id, giftPaid.url) + '</div>'; return; }
    giftTariffs = {}; giftTariff = null; giftRcpt = null; giftPayUrl = "";
    api("/api/gift-options").then(function (r) {
      if (mntErr(r, body)) { return; }
@@ -2105,34 +2121,48 @@ body.tg-fullscreen .tabs { top:96px; }
          '<button class="btn btn-ghost" type="button" onclick="loadGift()">Попробовать ещё раз</button>';
      });
  }
+ // Оплаченный подарок — состояние экрана успеха: ссылка должна пережить
+ // любую перерисовку кабинета (load(true) по visibilitychange, ручное
+ // обновление). Поэтому держим её в переменной, а loadGift() при её
+ // наличии рисует экран успеха вместо тарифов.
+ var giftPaid = null;
+ function giftPaidHtml(id, url) {
+   // Экран подтверждения обещает ссылку «у вас на экране» —
+   // она здесь: бэкенд отдаёт gift_url, когда подписка
+   // получателя уже создана. Нет ссылки — кнопка повтора,
+   // а не пустота (вебхук мог ещё не успеть).
+   var h = '<p class="card-sub">✅ Оплата прошла! Подписка откроется у друга — ему придёт сообщение от бота.</p>';
+   if (url) {
+     h += '<p class="card-sub">Если друг ещё не запускал бота, пришлите ему ссылку сами:</p>' +
+       '<div class="link"><code>' + esc(url) + '</code>' +
+       '<button class="copy" type="button" data-copy="' + esc(url) + '">Скопировать</button></div>';
+   } else {
+     h += '<div class="stack" style="margin-top:10px"><button class="btn btn-ghost" type="button" onclick="giftLink(' + id + ')">🔗 Показать ссылку подарка</button></div>' +
+       '<div id="gift-link"></div>';
+   }
+   h += '<div class="stack" style="margin-top:10px"><button class="btn btn-ghost" type="button" onclick="giftPaidBack()">← К подаркам</button></div>';
+   return h;
+ }
+ function giftPaidBack() { giftPaid = null; loadGift(); }
  function pollGift(id, tries) {
    stopRenewPoll();
    api("/api/payment?id=" + id).then(function (r) {
      var box = document.getElementById("gift-wait");
      if (r.status !== 200) {
-       if (box) { box.innerHTML = '<p class="card-sub">Не удалось проверить статус. Попробуйте позже.</p>'; }
+       if (box) { box.innerHTML = '<p class="card-sub">Не удалось проверить статус. Попробуйте позже.</p>' +
+         '<div class="stack" style="margin-top:10px"><button class="btn btn-ghost" type="button" onclick="pollGift(' + id + ', 90)">Проверить</button></div>'; }
        return;
      }
      var st = r.data.status;
      if (st === "paid" || st === "refund_pending") {
-       if (box) {
-         // Экран подтверждения обещает ссылку «у вас на экране» —
-         // она здесь: бэкенд отдаёт gift_url, когда подписка
-         // получателя уже создана. Нет ссылки — кнопка повтора,
-         // а не пустота (вебхук мог ещё не успеть).
-         var h = '<p class="card-sub">✅ Оплата прошла! Подписка откроется у друга — ему придёт сообщение от бота.</p>';
-         if (r.data.gift_url) {
-           h += '<p class="card-sub">Если друг ещё не запускал бота, пришлите ему ссылку сами:</p>' +
-             '<div class="link"><code>' + esc(r.data.gift_url) + '</code>' +
-             '<button class="copy" type="button" data-copy="' + esc(r.data.gift_url) + '">Скопировать</button></div>';
-         } else {
-           h += '<div class="stack" style="margin-top:10px"><button class="btn btn-ghost" type="button" onclick="giftLink(' + id + ')">🔗 Показать ссылку подарка</button></div>' +
-             '<div id="gift-link"></div>';
-         }
-         box.innerHTML = h;
-       }
+       giftPaid = {id: id, url: r.data.gift_url || null};
+       // Без load(true): данные дарителя от подарка не меняются, а
+       // перерисовка стирает экран со ссылкой. Если коробка уже
+       // исчезла (фоновая перерисовка) — load(true) отрисует успех
+       // заново через loadGift() и giftPaid.
+       if (box) { box.innerHTML = giftPaidHtml(id, r.data.gift_url); }
+       else { load(true); }
        toast("Подарок оплачен"); haptic();
-       load(true);
        return;
      }
      if (st === "canceled" || st === "cancelled" || st === "expired" || st === "error" ||
@@ -2401,7 +2431,8 @@ body.tg-fullscreen .tabs { top:96px; }
    api("/api/payment?id=" + id).then(function (r) {
      var box = document.getElementById("buy-wait");
      if (r.status !== 200) {
-       if (box) { box.innerHTML = '<p class="card-sub">Не удалось проверить статус. Попробуйте позже.</p>'; }
+       if (box) { box.innerHTML = '<p class="card-sub">Не удалось проверить статус. Попробуйте позже.</p>' +
+         '<div class="stack" style="margin-top:10px"><button class="btn btn-ghost" type="button" onclick="pollBuy(' + id + ', 90)">Проверить</button></div>'; }
        return;
      }
      var st = r.data.status;

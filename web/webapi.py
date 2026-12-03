@@ -351,7 +351,7 @@ async def profile(tg_id: int) -> dict:
     u = await get_user_info(tg_id)
     out = {
         "user": {"id": tg_id, "name": (u[1] if u else "") or "", "username": (u[2] if u else "") or ""},
-        "blocked": None, "subscription": None, "devices": [], "payments": [],
+        "blocked": None, "subscription": None, "devices": [], "devices_ok": True, "payments": [],
         "referral": None, "lte": None, "lte_admin": None,
     }
     # Обязательная подписка на канал — как гейт в боте
@@ -478,11 +478,20 @@ async def profile(tg_id: int) -> dict:
     extra = row[18] if len(row) > 18 else 0
     end = parse_sub_date(row[6])
     left = int((end - datetime.now()).total_seconds()) if end else 0
+    # Статус в БД может отставать: срок прошёл, а тик ещё не перевёл
+    # подписку в expired — для кабинета считаем её закончившейся, как
+    # бот (alive=False по датам), иначе герой врёт «активна» при
+    # истёкшем сроке. Только отображение: в БД ничего не пишется.
+    # end None — бессрочная: не трогаем.
+    if status == "active" and end is not None and left <= 0:
+        status = "expired"
 
     from config import sub_url_for_display
     from services.panel import get_client_hwids, get_client_info, get_client_traffic
     info = await get_client_info(email)
-    enabled = info.get("enabled", True) if info.get("success") else True
+    # Панель не ответила — статус включения неизвестен, а не «включено»:
+    # честный null вместо True (как a_enabled у админской выше).
+    enabled = info.get("enabled", True) if info.get("success") else None
     traffic = await get_client_traffic(email)
     # Панель не ответила — трафик неизвестен, а не нулевой: честный
     # null вместо «0 Б» (бот в _sub_facts в этом случае строку не
@@ -493,7 +502,7 @@ async def profile(tg_id: int) -> dict:
 
     out["subscription"] = {
         "status": status,
-        "enabled": bool(enabled),
+        "enabled": bool(enabled) if enabled is not None else None,
         "plan": "paid" if renewed else "trial",
         "until": row[6],
         "left": max(0, left),
@@ -545,6 +554,9 @@ async def profile(tg_id: int) -> dict:
         out["lte_admin"] = await _admin_lte(admin_row)
 
     hw = await get_client_hwids(email)
+    # Мёртвая панель — пустой список, неотличимый от «нет устройств»:
+    # фронт показывает «не удалось получить», а не «Подключено: 0».
+    out["devices_ok"] = bool(hw.get("ok"))
     if hw.get("ok"):
         for d in hw.get("items", [])[:20]:
             # Приложение, заголовок и время — как в боте (handle_my_devices):
