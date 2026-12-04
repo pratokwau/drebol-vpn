@@ -37,7 +37,6 @@ CONFIRM_TITLES = {
     "sub_hwid_clear": "Очистка устройств админской подписки",
     "sub_reissue": "Перевыпуск ключа админской подписки",
     "site_delete": "Удаление сайта",
-    "team_stop": "Остановка команды агентов",
 }
 
 
@@ -257,14 +256,6 @@ async def _bl_remote_toggle(arg):
             "🌐 Да, включить", "bl_menu", "admin_panel")
 
 
-async def _team_stop(arg):
-    return ("🛑 <b>Остановить всю команду агентов?</b>\n\n"
-            "Директор перестанет запускать агентов; что уже крутится — "
-            "прервётся при следующей сверке состояния. Вернуть команду "
-            "в работу можно кнопкой «Возобновить» в разделе «🤖 Команда».",
-            "🛑 Да, остановить всех", "team_menu", "admin_panel")
-
-
 async def _paid_hwid_clear(arg):
     from paidsub.storage import get_paid_sub
     row = await get_paid_sub(int(arg))
@@ -328,7 +319,6 @@ RULES = {
     "bl_stop": _bl_stop,
     "bl_readd": _bl_readd,
     "bl_remote_toggle": _bl_remote_toggle,
-    "team_stop": _team_stop,
 }
 
 

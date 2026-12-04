@@ -276,7 +276,6 @@ label.chk input{width:auto;margin:0}
       <button class="nav-item" data-nav="site"><span class="ic">🌍</span>Сайт</button>
       <button class="nav-item" data-nav="backup"><span class="ic">💾</span>Бэкап</button>
       <button class="nav-item" data-nav="maintenance"><span class="ic">🛠️</span>Техработы</button>
-      <button class="nav-item" data-nav="team"><span class="ic">🤖</span>Команда</button>
       <div class="nav-group">Люди</div>
       <button class="nav-item" data-nav="support"><span class="ic">🛟</span>Поддержка</button>
       <button class="nav-item" data-nav="settings"><span class="ic">⚙️</span>Настройки</button>
@@ -922,23 +921,6 @@ label.chk input{width:auto;margin:0}
         </div>
       </section>
 
-      <!-- Команда агентов -->
-      <section id="sec-team" class="page hidden">
-        <div class="card"><h2>🤖 Команда агентов</h2><p class="sub">Агенты, которые по расписанию улучшают проект. Состояние публикует директор — кто сейчас работает, последние запуски и бэклог. Управление — только Mark: пауза и стоп пишутся в team_control.json, директор подхватывает его при следующей сверке.</p>
-          <div id="team-status" class="mut">Загрузка…</div>
-          <div id="team-updated" class="mut"></div>
-          <div id="team-readonly" class="mut hidden">Только Mark может управлять командой — у вас доступ только для чтения.</div>
-          <div class="btnrow"><button id="btn-team-pause">⏸ Пауза</button><button id="btn-team-resume" class="ghost">▶️ Возобновить</button><button id="btn-team-stop" class="danger">🛑 Стоп всем</button><button id="btn-team-refresh" class="ghost">🔄 Обновить</button></div>
-          <div id="team-out" class="mut"></div>
-          <h3>⚙️ Сейчас работают</h3>
-          <div id="team-current" class="mut"></div>
-          <h3>🕐 Последние запуски</h3>
-          <div id="team-runs" class="mut"></div>
-          <h3>📋 Бэклог</h3>
-          <div id="team-backlog" class="mut"></div>
-        </div>
-      </section>
-
       <!-- Консоль серверов -->
       <section id="sec-console" class="page hidden">
         <div class="card"><h2>🖥 Консоль серверов</h2><p class="sub">Веб-терминал: подключение к серверам проекта прямо из админки. Доступ — Mark и Muse. Одна активная сессия на аккаунт (новая вытесняет старую), простой — 10 минут, предел сессии — 60 минут. Все подключения пишутся в журнал действий.</p>
@@ -1069,7 +1051,7 @@ label.chk input{width:auto;margin:0}
 </div>
 <script>
 const API = "/api/admin";
-const SECTION_TITLES = {overview:"Обзор", users:"Пользователи", subs:"Подписки", finance:"Финансы", payments:"Оплаты", broadcast:"Рассылка", retention:"Напоминания и возврат", promos:"Промокоды", tariffs:"Тарифы", panel:"Панель Remnawave", nodes:"Узлы", console:"Консоль серверов", logs:"Логи", sync:"Синхронизация", netcheck:"Проверка операторов", site:"Сайт", backup:"Бэкап", maintenance:"Техработы и функции", team:"Команда", support:"Поддержка", settings:"Настройки"};
+const SECTION_TITLES = {overview:"Обзор", users:"Пользователи", subs:"Подписки", finance:"Финансы", payments:"Оплаты", broadcast:"Рассылка", retention:"Напоминания и возврат", promos:"Промокоды", tariffs:"Тарифы", panel:"Панель Remnawave", nodes:"Узлы", console:"Консоль серверов", logs:"Логи", sync:"Синхронизация", netcheck:"Проверка операторов", site:"Сайт", backup:"Бэкап", maintenance:"Техработы и функции", support:"Поддержка", settings:"Настройки"};
 function $(id){ return document.getElementById(id); }
 function esc(s){ return String(s == null ? "" : s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;"); }
 function fmtNum(n){ if (n == null || n === "") return "—"; const v = Number(n); if (isNaN(v)) return esc(n); return v.toLocaleString("ru-RU"); }
@@ -4257,81 +4239,6 @@ async function saveMaintenanceText(text){
 }
 $("btn-mnt-text-save").onclick = withSpin($("btn-mnt-text-save"), async function(){ await saveMaintenanceText($("mnt-text").value); });
 $("btn-mnt-text-reset").onclick = withSpin($("btn-mnt-text-reset"), async function(){ await saveMaintenanceText("-"); });
-/* --- Команда агентов --- */
-let teamLoaded = false;
-function renderTeam(d){
-  const st = d.status || "running";
-  const pill = st === "stopped" ? '<span class="pill bad">🛑 Остановлена</span>'
-    : st === "paused" ? '<span class="pill warn">⏸ На паузе</span>'
-    : '<span class="pill ok">🟢 Работает</span>';
-  $("team-status").innerHTML = pill;
-  const s = d.state;
-  if (!s) {
-    $("team-updated").textContent = "";
-    $("team-current").innerHTML = "<i>Состояние команды пока не опубликовано.</i>";
-    $("team-runs").innerHTML = "";
-    $("team-backlog").innerHTML = "";
-  } else {
-    $("team-updated").textContent = s.updated_at ? "Обновлено: " + s.updated_at : "";
-    const cur = Array.isArray(s.current) ? s.current : [];
-    $("team-current").innerHTML = cur.length ? cur.map(function(c){
-      if (c && typeof c === "object") {
-        let row = "• <b>" + esc(String(c.role || "?")) + "</b>";
-        if (c.task) row += " — " + esc(String(c.task));
-        if (c.since) row += ' · <i>с ' + esc(String(c.since)) + "</i>";
-        return row;
-      }
-      return "• " + esc(String(c));
-    }).join("<br>") : "<i>Сейчас никто не работает.</i>";
-    const runs = Array.isArray(s.last_runs) ? s.last_runs.slice(0, 5) : [];
-    $("team-runs").innerHTML = runs.length ? runs.map(function(r){
-      if (r && typeof r === "object") {
-        let row = "<b>" + esc(String(r.role || "?")) + "</b>";
-        if (r.task) row += " — " + esc(String(r.task));
-        if (r.result) row += " · " + esc(String(r.result));
-        if (r.when) row = esc(String(r.when)) + " · " + row;
-        return "• " + row;
-      }
-      return "• " + esc(String(r));
-    }).join("<br>") : "<i>Запусков пока нет.</i>";
-    const bl = Array.isArray(s.backlog) ? s.backlog.slice(0, 10) : [];
-    $("team-backlog").innerHTML = bl.length ? bl.map(function(x){
-      const t = (x && typeof x === "object") ? String(x.task || x.title || "?") : String(x);
-      return "• " + esc(t);
-    }).join("<br>") : "<i>Бэклог пуст.</i>";
-  }
-  show("team-readonly", !d.is_mark);
-  const canCtl = !!d.is_mark;
-  show("btn-team-pause", canCtl && st === "running");
-  show("btn-team-resume", canCtl && st !== "running");
-  show("btn-team-stop", canCtl && st !== "stopped");
-}
-async function loadTeam(){
-  let r;
-  try { r = await api("/team"); }
-  catch(e) { $("team-status").textContent = "Ошибка загрузки"; return; }
-  if (r.status !== 200) { $("team-status").textContent = "Ошибка: " + (r.data.error || r.status); return; }
-  renderTeam(r.data);
-}
-document.querySelector('[data-nav="team"]').addEventListener("click", function(){
-  if (!teamLoaded) { teamLoaded = true; loadTeam(); }
-});
-$("btn-team-refresh").onclick = withSpin($("btn-team-refresh"), async function(){ await loadTeam(); });
-$("btn-team-pause").onclick = withSpin($("btn-team-pause"), async function(){
-  const r = await api("/team/pause", {method: "POST", headers: {"X-CSRF-Token": csrf()}, body: "{}"});
-  if (r.status === 200) { $("team-out").textContent = ""; toast("Команда на паузе", "ok"); loadTeam(); }
-  else $("team-out").textContent = errText(r.data.error || r.status);
-});
-$("btn-team-resume").onclick = withSpin($("btn-team-resume"), async function(){
-  const r = await api("/team/resume", {method: "POST", headers: {"X-CSRF-Token": csrf()}, body: "{}"});
-  if (r.status === 200) { $("team-out").textContent = ""; toast("Команда снова работает", "ok"); loadTeam(); }
-  else $("team-out").textContent = errText(r.data.error || r.status);
-});
-$("btn-team-stop").onclick = withSpin($("btn-team-stop"), async function(){
-  const r = await postConfirm("/team/stop", {});
-  if (r.status === 200) { $("team-out").textContent = ""; toast("Команда остановлена", "ok"); loadTeam(); }
-  else if (r.status !== 0) $("team-out").textContent = errText(r.data.error || r.status);
-});
 $("btn-ch-upload").onclick = withSpin($("btn-ch-upload"), async function(){
   const files = $("ch-photo").files;
   if (!files.length) { $("ch-photo-msg").textContent = "Выберите файл"; return; }
