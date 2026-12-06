@@ -1401,9 +1401,9 @@ async def links_reset(request):
 
 
 async def netcheck_run(request):
-    """Проверка операторов — три слоя, как handle_netcheck_run в ТГ.
+    """Проверка операторов — только Cheburcheck, как handle_netcheck_run в ТГ
+    (решение владельца 2026-12-06, q2ip убран).
 
-    q2ip: TCP-порты прямых хостов с резидентных сетей РФ;
     Cheburcheck: выбранные домены + IP прямых хостов по спискам РКН;
     сканеры Cheburcheck (/probe): живые вердикты ТСПУ/SNI/DNS/CDN —
     только при заданном API-токене (config.json,
@@ -1418,12 +1418,7 @@ async def netcheck_run(request):
         return err
     domains, _operators = netcheck_mod.get_netcheck_selection()
     import services.cheburcheck as cc_mod
-    import services.q2ip as q2_mod
-    q2res = chebur = probes = None
-    try:
-        q2res = await q2_mod.check_all()
-    except Exception as ex:
-        logging.error("админка: netcheck q2ip: %s", ex)
+    chebur = probes = None
     try:
         chebur = await cc_mod.check_all(domains)
     except Exception as ex:
@@ -1434,18 +1429,15 @@ async def netcheck_run(request):
             probes = await cc_mod.probe_all()
         except Exception as ex:
             logging.error("админка: netcheck probe: %s", ex)
-    if q2res is None and chebur is None and probes is None:
+    if chebur is None and probes is None:
         return _json_error("netcheck_failed", 502)
-    q2_sum = q2_mod.summarize(q2res) if q2res is not None else None
     cc_sum = cc_mod.summarize(chebur) if chebur is not None else None
     probe_sum = (cc_mod.probe_summarize(probes)
                  if probes is not None else None)
     await _audit(
         actor, "netcheck_run",
-        "q2ip ok={} blocked={}; chebur ok={} blocked={}; "
+        "chebur ok={} blocked={}; "
         "probe blocked={} ok={}".format(
-            q2_sum[0] if q2_sum else "-",
-            q2_sum[2] if q2_sum else "-",
             cc_sum[0] if cc_sum else "-",
             cc_sum[1] if cc_sum else "-",
             probe_sum[0] if probe_sum else "-",
@@ -1454,10 +1446,6 @@ async def netcheck_run(request):
     checked_at = datetime.now(ZoneInfo("Europe/Moscow")).strftime("%d.%m %H:%M")
     return web.json_response({
         "ok": True,
-        "q2": q2res,
-        "q2_summary": ({"ok": q2_sum[0], "partial": q2_sum[1],
-                        "blocked": q2_sum[2], "down": q2_sum[3],
-                        "error": q2_sum[4]} if q2_sum is not None else None),
         "chebur": chebur,
         "chebur_summary": ({"ok": cc_sum[0], "blocked": cc_sum[1],
                             "unknown": cc_sum[2], "error": cc_sum[3]}

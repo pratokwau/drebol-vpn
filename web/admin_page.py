@@ -847,7 +847,7 @@ label.chk input{width:auto;margin:0}
 
       <!-- Проверка операторов -->
       <section id="sec-netcheck" class="page hidden">
-        <div class="card"><h2>Проверка операторов</h2><p class="sub">Три слоя: порты прямых хостов с домашних сетей (q2ip), списки блокировок (Cheburcheck) и живые пробы сканеров ТСПУ (при заданном API-токене Cheburcheck).</p>
+        <div class="card"><h2>Проверка операторов</h2><p class="sub">Только Cheburcheck: списки блокировок и живые пробы сканеров ТСПУ (при заданном API-токене).</p>
           <div class="btnrow"><button id="btn-netcheck-show" class="ghost">Показать настройки</button><button id="btn-netcheck">Запустить проверку</button></div>
           <div id="netcheck-out"></div>
         </div>
@@ -5769,28 +5769,9 @@ async function loadNetcheck(){
   });
 }
 $("btn-netcheck-show").onclick = function(){ loadNetcheck(); };
-/* Проверка операторов — три слоя, как _render_q2/_render_chebur/
-   _render_probe в ТГ (handlers/netcheck.py): порты прямых хостов
-   с домашних сетей (q2ip), списки блокировок (Cheburcheck)
+/* Проверка операторов — только Cheburcheck, как _render_chebur/
+   _render_probe в ТГ (handlers/netcheck.py): списки блокировок
    и живые пробы сканеров ТСПУ (Cheburcheck /probe). */
-function ncQ2Row(r){
-  const head = "<b>" + esc(r.label || "") + "</b> — " + esc(r.shown || r.target || "");
-  const st = r.state || "error";
-  let tail;
-  if (st === "ok") tail = "✅ подключается из всех регионов (" + (r.regions_ok || 0) + " из " + (r.regions_total || 0) + ")";
-  else if (st === "partial") tail = "⚠️ <b>частично недоступен</b>: подключилось " + (r.regions_ok || 0) + " из " + (r.regions_total || 0) + ((r.bad_regions || []).length ? " · нет связи: " + esc(r.bad_regions.slice(0, 4).join(", ")) : "");
-  else if (st === "blocked") tail = "❌ <b>блок ТСПУ</b>: подключилось " + (r.regions_ok || 0) + " из " + (r.regions_total || 0) + " регионов" + ((r.bad_regions || []).length ? " · нет связи: " + esc(r.bad_regions.slice(0, 5).join(", ")) : "");
-  else if (st === "down") tail = "🔌 <b>сервер не отвечает</b> — недоступен и из-за рубежа, это не блок";
-  else tail = "⚠️ не проверено (" + esc(r.error || "ошибка") + ")";
-  return "<tr><td>" + head + "<br>" + tail + "</td></tr>";
-}
-function ncQ2Summary(d){
-  const sm = d.q2_summary || {};
-  const problems = (d.q2 || []).filter(function(r){ return r.state === "blocked" || r.state === "down"; }).map(function(r){ return r.label; });
-  if (problems.length) return "❌ <b>Проблемы:</b> " + esc(problems.join(", ")) + " · ✅ доступно: " + (sm.ok || 0) + " · ⚠️ частично: " + (sm.partial || 0) + " · не проверено: " + (sm.error || 0);
-  if (sm.partial) return "⚠️ Полных блоков нет · ✅ доступно: " + (sm.ok || 0) + " · частично: " + (sm.partial || 0) + " · не проверено: " + (sm.error || 0);
-  return "✅ Все порты хостов доступны · доступно: " + (sm.ok || 0) + " · ⚠️ не проверено: " + (sm.error || 0);
-}
 function ncCheburRow(r){
   const head = "<b>" + esc(r.label || "") + "</b> — " + esc(r.shown || r.target || "");
   const st = r.state || "error";
@@ -5834,13 +5815,6 @@ function ncProbeSummary(d){
 function renderNetcheckResult(d){
   let h = "<h3>🌐 Проверка операторов</h3>";
   if (d.checked_at) h += '<p class="sub"><i>Проверено ' + esc(d.checked_at) + " МСК</i></p>";
-  h += "<h3>🏠 Порты хостов с домашних сетей (q2ip)</h3>";
-  if (!d.q2) h += "<p>⚠️ q2ip недоступен — проверка портов в этот раз не удалась.</p>";
-  else {
-    h += '<div class="tblwrap"><table><tbody>';
-    d.q2.forEach(function(r){ h += ncQ2Row(r); });
-    h += "</tbody></table></div><p>" + ncQ2Summary(d) + "</p>";
-  }
   h += "<h3>🛡 Списки блокировок (Cheburcheck)</h3>";
   if (!d.chebur) h += "<p>⚠️ Cheburcheck недоступен — статус по спискам в этот раз не проверен.</p>";
   else {

@@ -163,7 +163,12 @@ async def _reconcile_section() -> str:
 
 
 async def _netcheck_section(cfg: dict) -> tuple[str | None, bool]:
-    """Проверка операторов, если пора. Возвращает (текст, запускалась ли)."""
+    """Проверка Cheburcheck, если пора. Возвращает (текст, запускалась ли).
+
+    Только Cheburcheck (решение владельца 2026-12-06): q2ip из сводки
+    убран. По каждой цели видно, что именно проверили и что чисто,
+    а что в блоке или без данных — без голых счётчиков «7 из 8».
+    """
     days = int(cfg.get("netcheck_days") or 2)
     last = cfg.get("netcheck_last_run")
     if last:
@@ -175,71 +180,59 @@ async def _netcheck_section(cfg: dict) -> tuple[str | None, bool]:
     from handlers.netcheck import get_netcheck_selection
     domains, _operators = get_netcheck_selection()
     lines: list[str] = []
-    # q2ip — порты прямых хостов с резидентных сетей РФ
-    try:
-        import services.q2ip as q2
-        qres = await q2.check_all()
-        q_ok, q_partial, q_blocked, q_down, q_error = q2.summarize(qres)
-        lines.append(f"🏠 Порты хостов (q2ip): доступно {q_ok} из {len(qres)}")
-        qproblems = [f"{r['label']}: блок, подключилось "
-                     f"{r['regions_ok']} из {r['regions_total']} регионов"
-                     for r in qres if r.get("state") == "blocked"]
-        qproblems += [f"{r['label']}: частично, подключилось "
-                      f"{r['regions_ok']} из {r['regions_total']}"
-                      for r in qres if r.get("state") == "partial"]
-        qproblems += [f"{r['label']}: сервер не отвечает и снаружи"
-                      for r in qres if r.get("state") == "down"]
-        if qproblems:
-            lines.append("🔴 <b>Проблемы портов:</b> " + "; ".join(qproblems))
-        elif q_error:
-            lines.append(f"⚠️ q2ip: не проверено хостов: {q_error}")
-        else:
-            lines.append("✅ Все порты хостов доступны с домашних сетей.")
-    except Exception as exc:
-        lines.append(f"🏠 Порты хостов (q2ip): ❌ не удалось проверить: "
-                     f"<code>{exc}</code>")
     # Cheburcheck — списки блокировок РКН
     try:
         import services.cheburcheck as cc
         results = await cc.check_all(domains)
     except Exception as exc:
-        lines.append(f"🛡 Списки РКН: ❌ не удалось проверить: "
+        lines.append(f"🛡 Cheburcheck (списки РКН): ❌ не удалось проверить: "
                      f"<code>{exc}</code>")
         return "\n".join(lines), True
-    ok, blocked, unknown, error = cc.summarize(results)
-    lines.append(f"🛡 Списки РКН (Cheburcheck): чисто {ok} из {len(results)}")
-    problems = [f"{r['label']} ({r['shown']})"
-                for r in results if r.get("state") == "blocked"]
-    if problems:
-        lines.append("🔴 <b>В списках блокировок:</b> " + ", ".join(problems))
-    elif error:
-        lines.append(f"⚠️ Списки РКН: не проверено целей: {error}")
-    else:
-        lines.append("✅ В списках никого нет.")
+    lines.append(f"🛡 <b>Cheburcheck · списки РКН</b> — проверено {len(results)}")
+    for r in results:
+        state = r.get("state")
+        if state == "ok":
+            lines.append(f"✅ {r['label']} ({r['shown']}) — чисто")
+        elif state == "blocked":
+            lines.append(f"🔴 {r['label']} ({r['shown']}) — в списках блокировок")
+        elif state == "unknown":
+            lines.append(f"❔ {r['label']} ({r['shown']}) — нет данных в базе")
+        else:
+            lines.append(f"⚠️ {r['label']} ({r['shown']}) — не удалось проверить")
     # Сканеры Cheburcheck (/probe) — только при заданном токене;
     # сбой слоя сводку не роняет и отдельной строки не плодит.
     try:
         if cc.api_token():
             pres = await cc.probe_all()
             if pres:
-                p_blocked, p_partial, p_ok, _p_other = \
-                    cc.probe_summarize(pres)
-                lines.append(f"🔎 Сканеры ТСПУ (Cheburcheck): чисто "
-                             f"{p_ok} из {len(pres)}")
-                pproblems = []
+                lines.append(f"🔎 <b>Cheburcheck · сканеры ТСПУ</b> — "
+                             f"проверено {len(pres)}")
                 for r in pres:
-                    if r.get("state") in ("blocked", "partial"):
-                        counts = r.get("verdicts") or {}
-                        hard = (counts.get("tspu_block", 0)
-                                + counts.get("sni_block", 0))
-                        pproblems.append(
-                            f"{r['label']}: блок у {hard} из "
-                            f"{r.get('probes') or 0} сканеров")
-                if pproblems:
-                    lines.append("🔴 <b>Сканеры видят блок:</b> "
-                                 + "; ".join(pproblems))
-                elif not p_blocked and not p_partial:
-                    lines.append("✅ Сканеры блоков ТСПУ/SNI не видят.")
+                    state = r.get("state")
+                    counts = r.get("verdicts") or {}
+                    hard = (counts.get("tspu_block", 0)
+                            + counts.get("sni_block", 0))
+                    probes = r.get("probes") or 0
+                    if state == "ok":
+                        lines.append(f"✅ {r['label']} — чисто "
+                                     f"({probes} сканеров)")
+                    elif state == "blocked":
+                        lines.append(f"🔴 {r['label']} — блок у {hard} "
+                                     f"из {probes} сканеров")
+                    elif state == "partial":
+                        lines.append(f"🟡 {r['label']} — признаки блока у "
+                                     f"{hard} из {probes} сканеров")
+                    elif state == "dns":
+                        lines.append(f"🟡 {r['label']} — подмена DNS "
+                                     f"у большинства сканеров")
+                    elif state == "cdn":
+                        lines.append(f"🟡 {r['label']} — блок на зарубежных "
+                                     f"CDN, на контрольных хостах доступна")
+                    elif state == "uncertain":
+                        lines.append(f"❔ {r['label']} — ответы сканеров "
+                                     f"противоречивы")
+                    else:
+                        lines.append(f"⚠️ {r['label']} — сканеры не ответили")
     except Exception:
         pass
     return "\n".join(lines), True

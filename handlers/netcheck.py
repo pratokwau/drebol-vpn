@@ -1,14 +1,12 @@
 """Проверка наших доменов и IP по блокировкам и доступности из РФ.
 
-Экран в админке «🌐 Проверка операторов», три слоя:
+Экран в админке «🌐 Проверка операторов», только Cheburcheck
+(решение владельца 2026-12-06, q2ip убран):
 
-1. q2ip (services/q2ip.py) — TCP-подключения на реальные порты
-   прямых хостов с резидентных (домашних) сетей российских
-   провайдеров в 6 регионах + контрольная проба из-за рубежа.
-2. Cheburcheck (services/cheburcheck.py) — статус доменов
+1. Cheburcheck (services/cheburcheck.py) — статус доменов
    и IP прямых хостов по спискам блокировок РКН: в списках
    или нет, заблокированные подсети, счётчики жалоб.
-3. Сканеры Cheburcheck (/probe, тот же модуль) — живые пробы
+2. Сканеры Cheburcheck (/probe, тот же модуль) — живые пробы
    доменов и IP прямых хостов из сетей провайдеров РФ: вердикты
    ТСПУ/SNI/DNS/CDN. Работают только при заданном API-токене
    (config.json, netcheck.cheburcheck_token); без токена слоя
@@ -36,7 +34,6 @@ from telegram.ext import ContextTypes
 
 from config import load_config, save_config
 import services.cheburcheck as cc
-import services.q2ip as q2
 import services.globalping as gp  # только OPERATORS для веб-админки
 
 
@@ -66,57 +63,6 @@ def _save_selection(domains: list[str], operators: list[str]) -> None:
     net["operators"] = operators
     cfg["netcheck"] = net
     save_config(cfg)
-
-
-def _render_q2(results: list[dict] | None) -> list[str]:
-    """Блок q2ip: TCP на порты хостов с резидентных сетей РФ."""
-    lines = ["🏠 <b>Порты хостов с домашних сетей (q2ip)</b>"]
-    if results is None:
-        lines.append("⚠️ q2ip недоступен — проверка портов в этот "
-                     "раз не удалась.")
-        return lines
-    problems: list[str] = []
-    for r in results:
-        head = f"<b>{r['label']}</b> — {r['shown']}"
-        state = r.get("state")
-        if state == "ok":
-            tail = (f"✅ подключается из всех регионов "
-                    f"({r['regions_ok']} из {r['regions_total']})")
-            lines.append(f"{head}\n{tail}")
-        elif state == "partial":
-            bad = ", ".join(r.get("bad_regions", [])[:4])
-            tail = (f"⚠️ <b>частично недоступен</b>: подключилось "
-                    f"{r['regions_ok']} из {r['regions_total']}")
-            if bad:
-                tail += f" · нет связи: {bad}"
-            lines.append(f"{head}\n{tail}")
-        elif state == "blocked":
-            bad = ", ".join(r.get("bad_regions", [])[:5])
-            tail = (f"❌ <b>блок ТСПУ</b>: подключилось "
-                    f"{r['regions_ok']} из {r['regions_total']} регионов")
-            if bad:
-                tail += f" · нет связи: {bad}"
-            lines.append(f"{head}\n{tail}")
-            problems.append(r["label"])
-        elif state == "down":
-            lines.append(f"{head}\n🔌 <b>сервер не отвечает</b> — "
-                         "недоступен и из-за рубежа, это не блок")
-            problems.append(r["label"])
-        else:
-            lines.append(f"{head}\n⚠️ не проверено ({r.get('error') or 'ошибка'})")
-    ok, partial, blocked, down, error = q2.summarize(results)
-    lines.append("")
-    if problems:
-        lines.append(f"❌ <b>Проблемы:</b> {', '.join(problems)} · "
-                     f"✅ доступно: {ok} · ⚠️ частично: {partial} · "
-                     f"не проверено: {error}")
-    elif partial:
-        lines.append(f"⚠️ Полных блоков нет · ✅ доступно: {ok} · "
-                     f"частично: {partial} · не проверено: {error}")
-    else:
-        lines.append(f"✅ Все порты хостов доступны · доступно: {ok} · "
-                     f"⚠️ не проверено: {error}")
-    return lines
 
 
 def _render_chebur(results: list[dict] | None) -> list[str]:
@@ -213,15 +159,12 @@ def _render_probe(results: list[dict] | None,
     return lines
 
 
-def _render(q2res: list[dict] | None,
-            chebur: list[dict] | None,
+def _render(chebur: list[dict] | None,
             probes: list[dict] | None = None,
             token_set: bool = False) -> str:
     now = datetime.now(ZoneInfo("Europe/Moscow")).strftime("%d.%m %H:%M")
     lines = ["🌐 <b>Проверка операторов</b>",
              f"<i>Проверено {now} МСК</i>", ""]
-    lines.extend(_render_q2(q2res))
-    lines.append("")
     lines.extend(_render_chebur(chebur))
     lines.append("")
     lines.extend(_render_probe(probes, token_set))
@@ -270,10 +213,8 @@ async def handle_netcheck_menu(query, context: ContextTypes.DEFAULT_TYPE = None)
     targets = ", ".join(d for _, d in domains)
     lines = [
         "🌐 <b>Проверка операторов</b>", "",
-        "<i>Три слоя. q2ip: TCP-подключения на реальные порты "
-        "прямых хостов с домашних сетей российских провайдеров — "
-        "ловит блоки ТСПУ по IP и порту. Cheburcheck: те же цели "
-        "по спискам блокировок РКН. Сканеры Cheburcheck: живые "
+        "<i>Только Cheburcheck: цели по спискам блокировок РКН, "
+        "а его сканеры — живые "
         "пробы доменов и IP хостов с вердиктами ТСПУ/SNI — "
         "работают при заданном API-токене.</i>",
         "",
@@ -341,9 +282,8 @@ async def handle_netcheck_toggle(query, context: ContextTypes.DEFAULT_TYPE,
 async def handle_netcheck_run(query, context: ContextTypes.DEFAULT_TYPE):
     """Запускает проверку и показывает таблицу результатов."""
     await query.edit_message_text(
-        "⏳ <b>Проверяю порты, списки и сканеры…</b>\n\n"
-        "<i>q2ip подключается к портам хостов с домашних сетей, "
-        "Cheburcheck смотрит списки РКН, а его сканеры гоняют "
+        "⏳ <b>Проверяю списки и сканеры…</b>\n\n"
+        "<i>Cheburcheck смотрит списки РКН, а его сканеры гоняют "
         "живые пробы по доменам и IP хостов. От минуты до "
         "нескольких минут: при лимитах жду и повторяю до "
         "окончательного ответа. Повторный запуск в течение "
@@ -351,12 +291,8 @@ async def handle_netcheck_run(query, context: ContextTypes.DEFAULT_TYPE):
         parse_mode="HTML",
     )
     domains, _ = get_netcheck_selection()
-    q2res = chebur = probes = None
+    chebur = probes = None
     token_set = bool(cc.api_token())
-    try:
-        q2res = await q2.check_all()
-    except Exception:
-        q2res = None
     try:
         chebur = await cc.check_all(domains)
     except Exception:
@@ -366,7 +302,7 @@ async def handle_netcheck_run(query, context: ContextTypes.DEFAULT_TYPE):
             probes = await cc.probe_all()
         except Exception:
             probes = None
-    if q2res is None and chebur is None and probes is None:
+    if chebur is None and probes is None:
         await query.edit_message_text(
             "❌ <b>Не удалось проверить</b>\n\n"
             "<i>Все сервисы недоступны. Попробуй ещё раз через минуту.</i>",
@@ -380,7 +316,7 @@ async def handle_netcheck_run(query, context: ContextTypes.DEFAULT_TYPE):
         )
         return
     await query.edit_message_text(
-        _render(q2res, chebur, probes, token_set), parse_mode="HTML",
+        _render(chebur, probes, token_set), parse_mode="HTML",
         disable_web_page_preview=True,
         reply_markup=InlineKeyboardMarkup([
             [InlineKeyboardButton("🔄 Проверить ещё раз",
