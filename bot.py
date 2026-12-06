@@ -73,6 +73,11 @@ async def post_init(app: Application):
         from paidsub.handlers import expiry_reminder_tick
         app.job_queue.run_repeating(expiry_reminder_tick, interval=1800, first=180)
 
+        # Реферальные бонусы: раз в 10 минут доначисляем те, что живой
+        # путь выдачи триала потерял из-за сбоя (начисление идемпотентно)
+        from paidsub.handlers import referral_bonus_tick
+        app.job_queue.run_repeating(referral_bonus_tick, interval=600, first=120)
+
         # LTE: раз в 30 минут переводим подписки без LTE на fallback-сквад
         # и возвращаем их, когда месяц сменился или лимит вырос
         from paidsub.handlers import lte_fallback_tick

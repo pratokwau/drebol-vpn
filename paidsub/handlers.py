@@ -960,59 +960,85 @@ async def handle_request_sub(query, context):
     )
 
 
+async def _credit_bonus_days(tg_id: int, sub, seconds: int,
+                             action: str, details: str) -> str:
+    """Продлевает подписку на бонусные дни: сначала панель, потом база.
+
+    Порядок важен для повторной обработки: если панель срок не приняла,
+    в базе ничего не изменилось и тик доначисления сможет повторить
+    начисление целиком, без двойного продления.
+    """
+    from services.panel import update_client_expire
+    sub_id, email, expire = sub[0], sub[2], sub[6]
+    expire_dt = None
+    for fmt_e in ("%d.%m.%Y %H:%M:%S", "%d.%m.%Y %H:%M", "%d.%m.%Y"):
+        try:
+            expire_dt = datetime.strptime(expire, fmt_e)
+            break
+        except ValueError:
+            continue
+    if expire_dt is None or expire_dt < datetime.now():
+        expire_dt = datetime.now()
+    new_expire_str = (expire_dt + timedelta(seconds=seconds)).strftime(
+        "%d.%m.%Y %H:%M:%S")
+    panel = await update_client_expire(email, new_expire_str)
+    if not panel.get("success"):
+        raise RuntimeError(
+            f"панель не приняла бонусный срок для {email}: "
+            f"{panel.get('error', '?')}")
+    await set_expire_date(sub_id, new_expire_str)
+    status = sub[11] if len(sub) > 11 else "active"
+    if status == "expired":
+        await update_paid_sub_field(sub_id, "status", "active")
+    await add_history(tg_id, action, f"{details}\nДо: {new_expire_str}")
+    return new_expire_str
+
+
 async def _process_referral_bonus(invited_tg_id: int, context):
-    """Начисляет бонус рефереру и приглашённому, если настроено."""
+    """Начисляет бонус рефереру и приглашённому, если настроено.
+
+    Идемпотентна: уже начисленные части (по истории) второй раз не
+    начисляются, поэтому функцию безопасно зовёт и живой путь выдачи
+    триала, и тик доначисления referral_bonus_tick. Отметка rewarded
+    ставится, только когда обе положенные части реально начислены:
+    если реферер сейчас без активной подписки, реферал остаётся
+    необработанным и тик попробует позже, а не теряет бонус навсегда.
+    Ошибки панели пробрасываются наверх — вызывающий обязан их
+    залогировать, молча глотать нельзя (так бонусы и терялись).
+    """
+    from paidsub.storage import get_referral, referral_part_credited
     cfg = load_config()
     bonus_seconds = cfg.get("referral_bonus")
     invited_bonus = cfg.get("referral_invited_bonus")
-    referrer_id = await get_referrer(invited_tg_id)
-
+    referral = await get_referral(invited_tg_id)
+    if not referral or referral[2]:
+        return
+    referrer_id = referral[1]
     if not referrer_id:
         return
     if not bonus_seconds and not invited_bonus:
         return
 
-    from services.panel import update_client_expire
-    bot = context.bot if hasattr(context, 'bot') else None
+    bot = context.bot if hasattr(context, "bot") else None
+    referrer_done = not bonus_seconds
+    invited_done = not invited_bonus
 
     # ── Бонус рефереру ──────────────────────────────────────────────────────
     if bonus_seconds:
-        referrer_sub = await get_paid_sub_by_tg_id(referrer_id)
-        if referrer_sub:
-            ref_status = referrer_sub[11] if len(referrer_sub) > 11 else "active"
-            if ref_status in ("active", "renewal"):
-                ref_sub_id = referrer_sub[0]
-                ref_email = referrer_sub[2]
-                ref_expire = referrer_sub[6]
-
-                for fmt_e in ("%d.%m.%Y %H:%M:%S", "%d.%m.%Y %H:%M", "%d.%m.%Y"):
-                    try:
-                        expire_dt = datetime.strptime(ref_expire, fmt_e)
-                        break
-                    except ValueError:
-                        continue
-                else:
-                    expire_dt = datetime.now()
-                if expire_dt < datetime.now():
-                    expire_dt = datetime.now()
-
-                new_expire = expire_dt + timedelta(seconds=bonus_seconds)
-                new_expire_str = new_expire.strftime("%d.%m.%Y %H:%M:%S")
-
-                await set_expire_date(ref_sub_id, new_expire_str)
-                ref_panel = await update_client_expire(ref_email, new_expire_str)
-                if not ref_panel.get("success"):
-                    from core.log_channel import send_log as _log
-                    await _log(context.bot,
-                        f"⚠️ Бонус за друга: срок не применился в панели у "
-                        f"<code>{ref_email}</code> — {ref_panel.get('error', '?')}")
-
-                await add_history(
-                    referrer_id, "referral_bonus",
+        if await referral_part_credited(
+                referrer_id, "referral_bonus", f"<code>{invited_tg_id}</code>"):
+            referrer_done = True
+        else:
+            referrer_sub = await get_paid_sub_by_tg_id(referrer_id)
+            ref_status = (referrer_sub[11]
+                          if referrer_sub and len(referrer_sub) > 11
+                          else "active")
+            if referrer_sub and ref_status in ("active", "renewal"):
+                new_expire_str = await _credit_bonus_days(
+                    referrer_id, referrer_sub, bonus_seconds, "referral_bonus",
                     f"За приглашение <code>{invited_tg_id}</code>\n"
-                    f"Начислено: {fmt_duration(bonus_seconds)}\nДо: {new_expire_str}",
-                )
-
+                    f"Начислено: {fmt_duration(bonus_seconds)}")
+                referrer_done = True
                 if bot:
                     await _notify_user(bot, referrer_id,
                         f"🎁 <b>Бонус за друга!</b>\n\n"
@@ -1021,46 +1047,23 @@ async def _process_referral_bonus(invited_tg_id: int, context):
                         f"📅 Подписка до: <b>{new_expire_str[:16]}</b></blockquote>"
                     )
 
-    await mark_referral_rewarded(invited_tg_id, bonus_seconds or 0)
-
     # ── Бонус приглашённому ─────────────────────────────────────────────────
     if invited_bonus:
-        invited_sub = await get_paid_sub_by_tg_id(invited_tg_id)
-        if invited_sub:
-            inv_status = invited_sub[11] if len(invited_sub) > 11 else "active"
-            if inv_status in ("active", "renewal"):
-                inv_sub_id = invited_sub[0]
-                inv_email = invited_sub[2]
-                inv_expire = invited_sub[6]
-
-                for fmt_e in ("%d.%m.%Y %H:%M:%S", "%d.%m.%Y %H:%M", "%d.%m.%Y"):
-                    try:
-                        expire_dt = datetime.strptime(inv_expire, fmt_e)
-                        break
-                    except ValueError:
-                        continue
-                else:
-                    expire_dt = datetime.now()
-                if expire_dt < datetime.now():
-                    expire_dt = datetime.now()
-
-                new_inv_expire = expire_dt + timedelta(seconds=invited_bonus)
-                new_inv_str = new_inv_expire.strftime("%d.%m.%Y %H:%M:%S")
-
-                await set_expire_date(inv_sub_id, new_inv_str)
-                inv_panel = await update_client_expire(inv_email, new_inv_str)
-                if not inv_panel.get("success"):
-                    from core.log_channel import send_log as _log
-                    await _log(context.bot,
-                        f"⚠️ Приветственный бонус: срок не применился в панели у "
-                        f"<code>{inv_email}</code> — {inv_panel.get('error', '?')}")
-
-                await add_history(
-                    invited_tg_id, "referral_invited_bonus",
+        if await referral_part_credited(invited_tg_id,
+                                        "referral_invited_bonus"):
+            invited_done = True
+        else:
+            invited_sub = await get_paid_sub_by_tg_id(invited_tg_id)
+            inv_status = (invited_sub[11]
+                          if invited_sub and len(invited_sub) > 11
+                          else "active")
+            if invited_sub and inv_status in ("active", "renewal", "expired"):
+                new_inv_str = await _credit_bonus_days(
+                    invited_tg_id, invited_sub, invited_bonus,
+                    "referral_invited_bonus",
                     f"Бонус за регистрацию по реферальной ссылке\n"
-                    f"Начислено: {fmt_duration(invited_bonus)}\nДо: {new_inv_str}",
-                )
-
+                    f"Начислено: {fmt_duration(invited_bonus)}")
+                invited_done = True
                 if bot:
                     await _notify_user(bot, invited_tg_id,
                         f"🎁 <b>Приветственный бонус!</b>\n\n"
@@ -1068,6 +1071,41 @@ async def _process_referral_bonus(invited_tg_id: int, context):
                         f"<blockquote>➕ Начислено: <b>{fmt_duration(invited_bonus)}</b>\n"
                         f"📅 Подписка до: <b>{new_inv_str[:16]}</b></blockquote>"
                     )
+
+    if referrer_done and invited_done:
+        await mark_referral_rewarded(invited_tg_id, bonus_seconds or 0)
+
+
+async def referral_bonus_tick(context):
+    """Доначисляет реферальные бонусы, которые живой путь выдачи потерял.
+
+    Живой путь зовёт _process_referral_bonus при создании триала, но сбой
+    там раньше глотался молча и бонус пропадал навсегда. Тик раз в
+    10 минут добирает необработанные рефералы с активированной подпиской;
+    начисление идемпотентно, двойных дней не будет.
+    """
+    import logging
+    from paidsub.storage import list_unrewarded_referrals
+    try:
+        pending = await list_unrewarded_referrals()
+    except Exception:
+        logging.exception("referral_bonus_tick: не удалось прочитать рефералов")
+        return
+    for invited_tg_id, _referrer_id in pending:
+        try:
+            await _process_referral_bonus(invited_tg_id, context)
+        except Exception:
+            logging.exception(
+                "referral_bonus_tick: бонус не начислен приглашённому %s",
+                invited_tg_id)
+            try:
+                from core.log_channel import send_log
+                await send_log(context.bot,
+                    f"⚠️ Реферальный бонус не начислен: приглашённый "
+                    f"<code>{invited_tg_id}</code> — тик попробует ещё раз, "
+                    f"подробности в journalctl")
+            except Exception:
+                pass
 
 
 async def handle_approve(query, tg_id: int, context):

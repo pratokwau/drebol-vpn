@@ -474,6 +474,53 @@ async def mark_referral_rewarded(tg_id: int, bonus_seconds: int):
         await db.commit()
 
 
+async def get_referral(tg_id: int) -> tuple | None:
+    """Строка реферала приглашённого: (tg_id, referred_by, rewarded)."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        async with db.execute(
+            "SELECT tg_id, referred_by, rewarded FROM referrals WHERE tg_id = ?",
+            (tg_id,),
+        ) as cur:
+            return await cur.fetchone()
+
+
+async def referral_part_credited(tg_id: int, action: str,
+                                 needle: str | None = None) -> bool:
+    """Начислялась ли уже эта часть бонуса — защита от двойного начисления
+    при повторной обработке (тик доначисления, ручная корректировка)."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        async with db.execute(
+            "SELECT details FROM paid_sub_history WHERE tg_id = ? AND action = ?",
+            (tg_id, action),
+        ) as cur:
+            rows = await cur.fetchall()
+    if needle is None:
+        return bool(rows)
+    return any(needle in (row[0] or "") for row in rows)
+
+
+async def list_unrewarded_referrals(limit: int = 20) -> list:
+    """Рефералы без бонуса, у которых приглашённый уже активировал подписку.
+
+    Для тика доначисления: бонус положен только после активации триала,
+    поэтому приглашённые без подписки сюда не попадают. Свежие (моложе
+    2 минут) пропускаем — их прямо сейчас обрабатывает живой путь выдачи;
+    старше 30 дней не трогаем, чтобы не воскрешать древние связи.
+    """
+    async with aiosqlite.connect(DB_PATH) as db:
+        async with db.execute("""
+            SELECT r.tg_id, r.referred_by
+            FROM referrals r
+            JOIN paid_subs s ON s.tg_id = r.tg_id
+            WHERE r.rewarded = 0
+              AND r.created_at < datetime('now', '-2 minutes')
+              AND r.created_at > datetime('now', '-30 days')
+            ORDER BY r.id
+            LIMIT ?
+        """, (limit,)) as cur:
+            return await cur.fetchall()
+
+
 async def get_referral_stats(referrer_tg_id: int) -> dict:
     async with aiosqlite.connect(DB_PATH) as db:
         async with db.execute(

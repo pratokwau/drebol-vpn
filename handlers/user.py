@@ -1735,7 +1735,20 @@ async def ensure_trial(user, context, on_start=None) -> bool:
             try:
                 await _process_referral_bonus(user.id, context)
             except Exception:
-                pass
+                # Молча глотать нельзя: так реферальные бонусы терялись
+                # с ноября, и никто не видел причины. Тик доначисления
+                # (referral_bonus_tick) доберёт этот бонус позже.
+                import logging
+                logging.exception(
+                    "Реферальный бонус не начислен при выдаче триала %s",
+                    user.id)
+                try:
+                    await send_log(context.bot,
+                        f"⚠️ Реферальный бонус не начислен при выдаче "
+                        f"триала <code>{user.id}</code> — тик доначисления "
+                        f"попробует ещё раз, подробности в journalctl")
+                except Exception:
+                    pass
             try:
                 # Предпроверка антифрода: отпечатков у новичка ещё нет, но
                 # ник/почта/пригласивший уже могут совпасть с пойманными.
