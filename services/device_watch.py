@@ -138,8 +138,13 @@ async def _notify_owner(bot, tg_id, item) -> bool:
     if not bot or not tg_id:
         return False
     try:
+        from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+        kb = InlineKeyboardMarkup([[
+            InlineKeyboardButton("📱 Мои устройства",
+                                 callback_data="my_devices"),
+        ]])
         await bot.send_message(chat_id=tg_id, text=_notify_text(item),
-                               parse_mode="HTML")
+                               parse_mode="HTML", reply_markup=kb)
         return True
     except Exception:
         # Заблокировал бота, удалил аккаунт и т.п. — проход не валим.
