@@ -888,7 +888,10 @@ def _action_label_text(action: str, details: str) -> str:
 
 
 def _activity_row(row) -> dict:
-    details = _scrub(str(row[3] or ""))
+    # в details истории лежат <code>-теги для карточки подписки в ТГ —
+    # в вебе они видны буквально, чистим как в ТГ-ленте (_plain)
+    import re as _re
+    details = _re.sub(r"<[^>]+>", "", _scrub(str(row[3] or "")))
     return {"id": row[0], "tg_id": row[1], "action": row[2],
             "label": _action_label_text(row[2], details),
             "details": details, "time": str(row[4] or ""),

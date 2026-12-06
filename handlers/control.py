@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import html as _html
 import logging
+import re as _re
 from datetime import datetime
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
@@ -311,6 +312,13 @@ def _esc(value) -> str:
     return _html.escape(str(value)) if value is not None else ""
 
 
+def _plain(value) -> str:
+    """Текст без HTML-разметки: в details истории лежат <code>-теги для
+    карточки подписки, а лента показывает details как обычный текст —
+    без чистки теги видны буквально («За приглашение <code>123</code>»)."""
+    return _re.sub(r"<[^>]+>", "", str(value or ""))
+
+
 def _who(first_name, username, tg_id) -> str:
     from core.database import format_client
     return format_client(first_name, username, tg_id)
@@ -372,7 +380,7 @@ def action_label(action: str, details: str | None) -> str:
     if kind == "ev":
         label = EVENT_LABELS.get(rest, f"• {_esc(rest)}")
         if details:
-            first = details.splitlines()[0].strip()
+            first = _plain(details.splitlines()[0]).strip()
             if first and len(first) <= 55:
                 label += f" · {_esc(first)}"
         return label
@@ -541,7 +549,7 @@ async def _subs_feed(page: int, tg_id: int | None = None):
     lines = []
     for entry_id, uid, action, details, ts, fn, un in rows:
         who = f"{_who(fn, un, uid)} · " if not tg_id else ""
-        head = (details or "").splitlines()[0] if details else ""
+        head = _plain((details or "").splitlines()[0]) if details else ""
         tail = f" — {_esc(head)}" if head else ""
         lines.append(f"<code>{_short_ts(ts)}</code> {who}{hist_label(action)}{tail}"
                      f" /h{entry_id}")
@@ -905,7 +913,7 @@ async def handle_activity_entry(target, entry_id: int, edit: bool = True):
             f"<blockquote>👤 {_who(u[1] if u else None, u[2] if u else None, tg_id)}\n"
             f"🕐 {_short_ts(created_at) if created_at else '?'}</blockquote>"
             + sub_line
-            + (f"\n\n<blockquote expandable>{_esc(details)}</blockquote>" if details else ""))
+            + (f"\n\n<blockquote expandable>{_esc(_plain(details))}</blockquote>" if details else ""))
     kwargs = dict(parse_mode="HTML", reply_markup=InlineKeyboardMarkup(kb),
                   disable_web_page_preview=True)
     if edit:
@@ -1141,7 +1149,7 @@ async def handle_hist_entry(target, entry_id: int, edit: bool = True):
     text = (f"📋 <b>{hist_label(action)}</b>\n\n"
             f"<blockquote>👤 {_who(u[1] if u else None, u[2] if u else None, tg_id)}\n"
             f"🕐 {_short_ts(created_at) if created_at else '?'}</blockquote>"
-            + (f"\n\n<blockquote expandable>{_esc(details)}</blockquote>" if details else ""))
+            + (f"\n\n<blockquote expandable>{_esc(_plain(details))}</blockquote>" if details else ""))
     kwargs = dict(parse_mode="HTML", reply_markup=InlineKeyboardMarkup(kb),
                   disable_web_page_preview=True)
     if edit:
