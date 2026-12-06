@@ -665,6 +665,10 @@ async def delete_device(sub_id: int, ref: str, *, kind: str = "paid",
     if not res.get("success"):
         return {"ok": False, "error": str(res.get("error") or "?"),
                 "hwid_id": hwid_id}
+    # из снимка вотчера убираем сразу: вернётся — снова будет новым
+    # и владелец получит уведомление, даже если вернул через минуту
+    from services.device_watch import forget_device
+    await forget_device(sub["email"], hwid_id)
     if history:
         await _history(kind, sub["tg_id"], "settings_changed",
                        f"Убрано устройство #{hwid_id}")
@@ -685,6 +689,8 @@ async def clear_hwid(sub_id: int, *, kind: str = "paid", bot=None, panel=None) -
     if not res.get("success"):
         return {"ok": False, "error": str(res.get("error") or "?"),
                 "email": sub["email"]}
+    from services.device_watch import forget_device
+    await forget_device(sub["email"])
     await _history(kind, sub["tg_id"], "settings_changed",
                    "Очищены все устройства (HWID)")
     if kind == "paid":

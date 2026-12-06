@@ -1488,6 +1488,8 @@ def build_app():
         res = await delete_client_hwid(row[2], hwid_id)
         if not res.get("success"):
             return web.json_response({"error": "panel"}, status=502)
+        from services.device_watch import forget_device
+        await forget_device(row[2], hwid_id)
         await add_history(tg_id, "device_removed",
                           f"Устройство отключено из кабинета: {model or hwid_id}")
         return web.json_response({"ok": True})

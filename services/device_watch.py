@@ -275,6 +275,33 @@ async def run_device_watch(bot, *, subs=None, fetch=None) -> dict:
     return counters
 
 
+async def forget_device(email, hwid=None) -> None:
+    """Убрать устройство из снимка сразу при удалении в боте/кабинете.
+
+    Без этого удалённое и тут же вернувшееся устройство (обновил подписку
+    в Happ через минуту) для вотчера не новое: снимок ещё не успел
+    синхронизироваться, и уведомления не будет. hwid=None — все устройства
+    подписки (очистка списка). Ошибки глотаем: удаление устройства важнее
+    снимка, вотчер потом сам приведёт снимок к панели.
+    """
+    if not email:
+        return
+    try:
+        async with aiosqlite.connect(DB_PATH) as db:
+            await db.execute(_CREATE_KNOWN)
+            if hwid:
+                await db.execute(
+                    "DELETE FROM known_devices WHERE sub_key = ? AND hwid = ?",
+                    (str(email), str(hwid)))
+            else:
+                await db.execute(
+                    "DELETE FROM known_devices WHERE sub_key = ?",
+                    (str(email),))
+            await db.commit()
+    except Exception:
+        pass
+
+
 async def device_watch_tick(context) -> dict:
     """Тик job_queue (раз в 10 минут, тумблер «device_watch»).
 
