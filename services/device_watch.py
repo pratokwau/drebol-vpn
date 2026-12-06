@@ -166,6 +166,24 @@ async def _log_new_device(bot, email, tg_id, item):
         pass
 
 
+def _is_fresh_sub(row) -> bool:
+    """Подписка создана меньше суток назад (created_at в базе — UTC).
+
+    Таким тихая база не положена: она нужна подпискам, существовавшим
+    до вотчера, чтобы не спамить о давно подключённых устройствах.
+    У новой подписки первое устройство — новое, о нём уведомляем.
+    Не разобрали дату — считаем старой (тихая база безопаснее спама).
+    """
+    from datetime import timedelta, timezone
+    raw = row[5] if len(row) > 5 else None
+    try:
+        created = datetime.strptime(str(raw).strip(), "%Y-%m-%d %H:%M:%S")
+    except (TypeError, ValueError):
+        return False
+    created = created.replace(tzinfo=timezone.utc)
+    return datetime.now(timezone.utc) - created < timedelta(hours=24)
+
+
 async def _watch_sub(db, bot, row, fetch, now, counters):
     """Одна подписка: сверить устройства панели со снимком."""
     sub_id, tg_id, email = row[0], row[1], row[2]
@@ -199,6 +217,16 @@ async def _watch_sub(db, bot, row, fetch, now, counters):
             "SELECT hwid FROM known_devices WHERE sub_key = ?",
             (sub_key,)) as cur:
         known = {r_[0] for r_ in await cur.fetchall()}
+
+    if not baselined and _is_fresh_sub(row):
+        # Подписка только что создана: тихая база ей не нужна, первое
+        # устройство — настоящее новое, владелец должен получить
+        # уведомление. База — пустой снимок, дальше обычный дифф.
+        await db.execute(
+            "INSERT OR REPLACE INTO device_watch_baseline (sub_key, done_at)"
+            " VALUES (?, ?)", (sub_key, now))
+        await db.commit()
+        baselined = True
 
     if not baselined:
         # Тихая база: фиксируем то, что уже подключено, без уведомлений.
