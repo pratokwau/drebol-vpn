@@ -1333,6 +1333,8 @@ async def handle_paid_sub_view(query, sub_id: int):
             lo = await get_last_online(timeout=5)
             if lo.get("ok"):
                 vpn_line = f"🔌 VPN: {last_seen_text(lo['last'].get(email))}\n"
+            else:
+                vpn_line = "🔌 VPN: <i>панель не ответила</i>\n"
         except Exception:
             vpn_line = ""
     invited_line = ""

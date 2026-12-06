@@ -556,9 +556,22 @@ async def get_online_emails(window_seconds: int = 180) -> dict:
 
 
 async def get_last_online(timeout: float = 15) -> dict:
-    """Когда клиент последний раз был в сети, в миллисекундах. 0 — ни разу."""
+    """Когда клиент последний раз был в сети, в миллисекундах. 0 — ни разу.
+
+    При недоступной панели — ok False, а не пустой last с ok True:
+    all_users() глотает отказ панели и возвращает [], и потребители
+    (карточки подписки, тик помощи с подключением, веб-онлайн) иначе
+    показывают «ни разу не подключался» вместо «панель не ответила».
+    Пустоту проверяем пробой, как в get_online_emails: живая, но
+    пустая панель — ok True с пустым last.
+    """
     import services.remnawave as rw
     users = await rw.all_users()
+    if not users:
+        alive, err = await panel_users_alive()
+        if not alive:
+            return {"ok": False, "error": err or "panel_failed", "last": {}}
+        return {"ok": True, "last": {}}
     last = {}
     for u in users:
         name = u.get("username")
@@ -572,6 +585,13 @@ async def get_last_online(timeout: float = 15) -> dict:
 async def get_traffic_snapshot() -> dict:
     import services.remnawave as rw
     users = await rw.all_users()
+    if not users:
+        # Тот же ноль-обман: отказ панели неотличим от пустой панели.
+        alive, err = await panel_users_alive()
+        if not alive:
+            return {"ok": False, "error": err or "panel_failed",
+                    "clients": {}}
+        return {"ok": True, "clients": {}}
     clients = {}
     for u in users:
         name = u.get("username")
