@@ -83,6 +83,11 @@ def compare_payment(row: tuple, res: dict) -> dict | None:
                      f"в базе {status}, в Platega возврат")
     if pg_status == pg.STATUS_PARTIALLY_REFUNDED:
         if status in ("refunded", "chargebacked"):
+            # Platega называет возврат частичным, даже если вернула всю
+            # сумму платежа (платёж #59: 80 ₽, возврат 80 ₽) — по факту
+            # это полный возврат, расхождения нет.
+            if pg_refunded >= int(amount):
+                return None
             return issue("refund_mismatch",
                          "в базе полный возврат, в Platega частичный")
         if status == "paid":
