@@ -96,6 +96,7 @@ from features.promos import (
 )
 from handlers.payments import (
     handle_payments_menu, handle_payment_view,
+    handle_payments_period, handle_pay_period_ask,
 )
 from handlers.tariffs import (
     handle_tariffs_menu, handle_tariff_view, handle_tariff_toggle,
@@ -518,6 +519,16 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await handle_payments_menu(query, context, st, int(pg))
     elif data.startswith("payment_view:"):
         await handle_payment_view(query, int(data.split(":")[1]))
+    elif data == "payperiod_ask":
+        await handle_pay_period_ask(query, context)
+    elif data.startswith("payperiod:"):
+        parts = data.split(":")
+        if parts[1] == "custom":
+            await handle_payments_period(query, context, "custom",
+                                         int(parts[2]), parts[3], parts[4])
+        else:
+            await handle_payments_period(query, context, parts[1],
+                                         int(parts[2]))
     elif data == "healthcheck":
         await handle_healthcheck(query)
     elif data == "find_user":

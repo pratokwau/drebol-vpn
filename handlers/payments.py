@@ -1,12 +1,14 @@
 """Раздел «Оплаты»: сводка по деньгам и список платежей."""
 
-from datetime import datetime
+import re
+from datetime import date, datetime
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import ContextTypes
 
 from core.database import (
     payments_summary, list_payments, get_payment_full, user_payments,
+    payments_period,
 )
 from paidsub.time_parser import fmt_duration
 
@@ -124,12 +126,191 @@ async def handle_payments_menu(query, context: ContextTypes.DEFAULT_TYPE = None,
     else:
         back_btn = InlineKeyboardButton("◀️ Назад", callback_data="admin_panel")
     kb.append([InlineKeyboardButton("📈 По дням", callback_data="payment_stats:30"),
+               InlineKeyboardButton("📅 По периодам",
+                                    callback_data="payperiod:day:1"),
                back_btn])
 
     await query.edit_message_text(
         "\n".join(lines), parse_mode="HTML",
         reply_markup=InlineKeyboardMarkup(kb), disable_web_page_preview=True,
     )
+
+
+# ── Оплаты по периодам ─────────────────────────────────────────────────────
+# Полный список оплаченных счетов за день / неделю / месяц / всё время /
+# свой период, с итогами. Только оплаченные (как сводка): возвраты
+# периода показываются отдельной строкой, а не в списке.
+
+PERIODS = {
+    "day": "📅 День",
+    "week": "📆 Неделя",
+    "month": "🗓 Месяц",
+    "all": "💵 Всё время",
+    "custom": "✏️ Свой",
+}
+
+_PERIOD_TITLES = {
+    "day": "📅 <b>Оплаты за сегодня</b>",
+    "week": "📆 <b>Оплаты за 7 дней</b>",
+    "month": "🗓 <b>Оплаты за 30 дней</b>",
+    "all": "💵 <b>Оплаты за всё время</b>",
+}
+
+
+def _period_callback(period: str, page: int,
+                     start: str | None = None, end: str | None = None) -> str:
+    if period == "custom":
+        return f"payperiod:custom:{page}:{start}:{end}"
+    return f"payperiod:{period}:{page}"
+
+
+async def _render_period(period: str, page: int, is_admin: bool,
+                         start: str | None = None,
+                         end: str | None = None) -> tuple[str, InlineKeyboardMarkup]:
+    page = max(1, page)
+    d = await payments_period(period, page, start=start, end=end)
+    if page > d["total_pages"]:
+        page = d["total_pages"]
+        d = await payments_period(period, page, start=start, end=end)
+
+    if period == "custom":
+        def _d(iso):
+            return datetime.strptime(iso, "%Y-%m-%d").strftime("%d.%m.%Y")
+        title = f"✏️ <b>Оплаты {_d(start)} — {_d(end)}</b>"
+    else:
+        title = _PERIOD_TITLES.get(period, _PERIOD_TITLES["all"])
+    lines = [title, "",
+             f"💵 Итого нетто: <b>{d['net_sum']} ₽</b>  ·  оплат: <b>{d['count']}</b>"]
+    if d["refund_count"]:
+        lines.append(f"↩️ Возвраты за период: <b>{d['refund_count']}</b> "
+                     f"на <b>{d['refund_sum']} ₽</b>")
+    lines.append(f"\n<i>Только оплаченные счета, стр. {page} из {d['total_pages']}</i>")
+    if not d["rows"]:
+        lines.append("<blockquote>За этот период оплат нет.</blockquote>")
+
+    kb = []
+    for (p_id, tg_id, provider, amount, st, ts,
+         first_name, username, promo, _period, partial) in d["rows"]:
+        promo_mark = " 🎟" if promo else ""
+        refund_mark = f" ↩️{partial}" if partial else ""
+        kb.append([InlineKeyboardButton(
+            f"✅ {amount} ₽{promo_mark}{refund_mark} · "
+            f"{_who(first_name, username, tg_id)} · {_fmt_ts(ts)}",
+            callback_data=f"payment_view:{p_id}",
+        )])
+
+    nav = []
+    if page > 1:
+        nav.append(InlineKeyboardButton(
+            "◀️", callback_data=_period_callback(period, page - 1, start, end)))
+    if d["total_pages"] > 1:
+        nav.append(InlineKeyboardButton(f"{page}/{d['total_pages']}",
+                                        callback_data="noop"))
+    if page < d["total_pages"]:
+        nav.append(InlineKeyboardButton(
+            "▶️", callback_data=_period_callback(period, page + 1, start, end)))
+    if nav:
+        kb.append(nav)
+
+    switch = []
+    for key, label in PERIODS.items():
+        cb = ("payperiod_ask" if key == "custom"
+              else _period_callback(key, 1))
+        switch.append(InlineKeyboardButton(
+            ("• " if key == period else "") + label.split()[1],
+            callback_data=cb))
+    kb.append(switch[:3])
+    kb.append(switch[3:])
+
+    back = [InlineKeyboardButton("◀️ К оплатам",
+                                 callback_data="payments:paid:1")]
+    if is_admin:
+        back.append(InlineKeyboardButton("◀️ В Финансы",
+                                         callback_data="pay_provider_menu"))
+    kb.append(back)
+    return "\n".join(lines), InlineKeyboardMarkup(kb)
+
+
+async def handle_payments_period(query, context, period: str, page: int = 1,
+                                 start: str | None = None,
+                                 end: str | None = None):
+    if context:
+        context.user_data.pop("state", None)
+    from config import ADMIN_ID
+    text, kb = await _render_period(period, page,
+                                    query.from_user.id == ADMIN_ID,
+                                    start, end)
+    await query.edit_message_text(text, parse_mode="HTML", reply_markup=kb,
+                                  disable_web_page_preview=True)
+
+
+async def handle_pay_period_ask(query, context):
+    """Кнопка «✏️ Свой»: просим даты сообщением."""
+    from core.states import AWAITING_PAY_PERIOD
+    context.user_data["state"] = AWAITING_PAY_PERIOD
+    kb = InlineKeyboardMarkup([[
+        InlineKeyboardButton("◀️ Отмена", callback_data="payperiod:day:1")]])
+    await query.edit_message_text(
+        "✏️ <b>Свой период оплат</b>\n\n"
+        "Пришли даты сообщением, например:\n"
+        "<code>01.12.2026-07.12.2026</code>\n"
+        "Можно коротко: <code>01.12-07.12</code> или одну дату "
+        "<code>07.12</code> — покажу этот день.",
+        parse_mode="HTML", reply_markup=kb, disable_web_page_preview=True)
+
+
+_DATE_RE = re.compile(r"(\d{1,2})\.(\d{1,2})(?:\.(\d{2,4}))?")
+
+
+def parse_period_input(text: str, today: date | None = None):
+    """«01.12.2026-07.12.2026» / «01.12-07.12» / «07.12» → (start, end)
+    ISO-даты включительно, или None, если не понял."""
+    today = today or date.today()
+    found = _DATE_RE.findall((text or "").strip())
+    # мусор вокруг дат не принимаем: после вырезания дат и разделителей
+    # ничего не должно остаться
+    rest = _DATE_RE.sub("", text or "")
+    if not found or len(found) > 2 or rest.strip(" \t-–—./"):
+        return None
+
+    def _make(day, month, year):
+        y = int(year) if year else today.year
+        if y < 100:
+            y += 2000
+        return date(y, int(month), int(day))
+
+    try:
+        start = _make(*found[0])
+        end = _make(*found[1]) if len(found) == 2 else start
+    except ValueError:
+        return None
+    if end < start:
+        # «28.12-03.01» без года — конец уже в следующем году
+        if len(found) == 2 and not found[1][2] and end.month < start.month:
+            end = end.replace(year=end.year + 1)
+        else:
+            return None
+    return start.isoformat(), end.isoformat()
+
+
+async def handle_pay_period_input(message, context, text: str):
+    """Ввод своего периода сообщением (состояние AWAITING_PAY_PERIOD)."""
+    from config import ADMIN_ID
+    parsed = parse_period_input(text)
+    if not parsed:
+        kb = InlineKeyboardMarkup([[
+            InlineKeyboardButton("◀️ Отмена", callback_data="payperiod:day:1")]])
+        await message.reply_text(
+            "❌ Не понял даты. Пришли так: <code>01.12.2026-07.12.2026</code> "
+            "или коротко <code>01.12-07.12</code>. Начало не позже конца.",
+            parse_mode="HTML", reply_markup=kb)
+        return
+    context.user_data.pop("state", None)
+    start, end = parsed
+    body, kb = await _render_period(
+        "custom", 1, message.from_user.id == ADMIN_ID, start, end)
+    await message.reply_text(body, parse_mode="HTML", reply_markup=kb,
+                             disable_web_page_preview=True)
 
 
 async def handle_payment_view(query, payment_id: int):

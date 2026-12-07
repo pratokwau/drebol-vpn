@@ -23,6 +23,7 @@ from core.states import (
     AWAITING_BL_ADD, AWAITING_BL_REASON, AWAITING_BL_CHECK, AWAITING_BL_UNTIL,
     AWAITING_BROADCAST, AWAITING_BROADCAST_BUTTONS, AWAITING_BROADCAST_PHOTO,
     AWAITING_LOG_FILTER_USER, AWAITING_LOG_FILTER_DATE, AWAITING_LOG_EXPORT_USER,
+    AWAITING_PAY_PERIOD,
 )
 
 # Что открыто каждому помощнику независимо от прав: вход в панель и выход из неё
@@ -76,9 +77,10 @@ PERMS = {
     "payments": {
         "label": "💰 Оплаты",
         "hint": "смотреть платежи и их карточки",
-        "exact": set(),
-        "prefix": ("payments:", "payment_view:", "payment_stats:"),
-        "states": set(),
+        "exact": {"payperiod_ask"},
+        "prefix": ("payments:", "payment_view:", "payment_stats:",
+                   "payperiod:"),
+        "states": {AWAITING_PAY_PERIOD},
         "button": ("💰 Оплаты", "payments:paid:1"),
     },
     "promos": {

@@ -57,6 +57,7 @@ from core.states import (
     AWAITING_BL_ADD, AWAITING_BL_REASON, AWAITING_BL_CHECK, AWAITING_BL_UNTIL,
     AWAITING_PROMO_GIVE_USER, AWAITING_PROMO_CUSTOM,
     AWAITING_MORNING_TIME,
+    AWAITING_PAY_PERIOD,
 )
 
 
@@ -1160,6 +1161,12 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if state == AWAITING_LOG_EXPORT_USER and (is_admin or helper_input):
         from handlers.control import handle_log_export_user_input
         await handle_log_export_user_input(update.message, context, text)
+        return
+
+    # ── Финансы: свой период оплат ──────────────────────────────────────────
+    if state == AWAITING_PAY_PERIOD and (is_admin or helper_input):
+        from handlers.payments import handle_pay_period_input
+        await handle_pay_period_input(update.message, context, text)
         return
 
     # ── Новый помощник ────────────────────────────────────────────────────────

@@ -143,3 +143,6 @@ AWAITING_BL_UNTIL = "awaiting_bl_until"
 AWAITING_LOG_FILTER_USER = "awaiting_log_filter_user"
 AWAITING_LOG_FILTER_DATE = "awaiting_log_filter_date"
 AWAITING_LOG_EXPORT_USER = "awaiting_log_export_user"
+
+# Финансы: свой период оплат (ввод дат сообщением)
+AWAITING_PAY_PERIOD = "awaiting_pay_period"

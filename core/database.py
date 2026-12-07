@@ -2320,6 +2320,77 @@ async def list_payments(page: int = 1, status: str = "paid",
     return rows, max(1, (total + per_page - 1) // per_page)
 
 
+# Периоды экрана «Оплаты по периодам». Выражения дат — те же, что в
+# payments_summary(), чтобы итоги периода сходились со сводкой:
+# день — сегодня (localtime), неделя/месяц — последние 7/30 дней от
+# текущего момента, свой период — даты включительно (localtime).
+_PAY_PERIOD_EXPR = {
+    "day": ("date(COALESCE(p.paid_at, p.created_at), 'localtime') "
+            "= date('now', 'localtime')", ()),
+    "week": ("COALESCE(p.paid_at, p.created_at) >= datetime('now', '-7 days')", ()),
+    "month": ("COALESCE(p.paid_at, p.created_at) >= datetime('now', '-30 days')", ()),
+    "all": ("1 = 1", ()),
+}
+
+
+async def payments_period(period: str, page: int = 1, per_page: int = 25,
+                          start: str | None = None,
+                          end: str | None = None) -> dict:
+    """Полный список оплаченных счетов за период + итоги.
+
+    period: day | week | month | all | custom (custom — start/end
+    'YYYY-MM-DD', включительно). Суммы нетто: частичные возвраты
+    вычтены, как в payments_summary(). Возвраты периода отдельной
+    цифрой: полные возвраты счетов + частичные по оплаченным.
+    """
+    if period == "custom":
+        expr = ("date(COALESCE(p.paid_at, p.created_at), 'localtime') "
+                "BETWEEN ? AND ?")
+        params = [start, end]
+    else:
+        expr, fixed = _PAY_PERIOD_EXPR.get(period, _PAY_PERIOD_EXPR["all"])
+        params = list(fixed)
+    _net = "p.amount - COALESCE(p.partial_refunded, 0)"
+    offset = (page - 1) * per_page
+    async with aiosqlite.connect(DB_PATH) as db:
+        async with db.execute(
+            f"SELECT COUNT(*), COALESCE(SUM({_net}), 0) FROM payments p "
+            f"WHERE p.status = 'paid' AND {expr}", params,
+        ) as cur:
+            count, net_sum = await cur.fetchone()
+        async with db.execute(
+            "SELECT COUNT(*), COALESCE(SUM(p.amount), 0) FROM payments p "
+            "WHERE p.status IN ('refunded','refund_pending','chargebacked') "
+            f"AND {expr}", params,
+        ) as cur:
+            full_refunds = await cur.fetchone()
+        async with db.execute(
+            "SELECT COUNT(*), COALESCE(SUM(p.partial_refunded), 0) "
+            "FROM payments p WHERE p.status = 'paid' "
+            f"AND p.partial_refunded > 0 AND {expr}", params,
+        ) as cur:
+            partial_refunds = await cur.fetchone()
+        async with db.execute(f"""
+            SELECT p.id, p.tg_id, p.provider, p.amount, p.status,
+                   datetime(COALESCE(p.paid_at, p.created_at), 'localtime') AS ts,
+                   u.first_name, u.username, p.promo_code, p.period_seconds,
+                   COALESCE(p.partial_refunded, 0)
+            FROM payments p
+            LEFT JOIN users u ON u.id = p.tg_id
+            WHERE p.status = 'paid' AND {expr}
+            ORDER BY p.id DESC LIMIT ? OFFSET ?
+        """, params + [per_page, offset]) as cur:
+            rows = await cur.fetchall()
+    return {
+        "rows": rows,
+        "count": count,
+        "net_sum": net_sum,
+        "refund_count": full_refunds[0] + partial_refunds[0],
+        "refund_sum": full_refunds[1] + partial_refunds[1],
+        "total_pages": max(1, (count + per_page - 1) // per_page),
+    }
+
+
 async def get_payment_full(payment_id: int) -> tuple | None:
     async with aiosqlite.connect(DB_PATH) as db:
         async with db.execute("""

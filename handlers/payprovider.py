@@ -69,7 +69,9 @@ async def handle_pay_provider_menu(query, context: ContextTypes.DEFAULT_TYPE = N
              "возвраты вычтены, полностью возвращённые исключены. "
              "Расходы — серверы из списка «🖥 Серверы».</i>"]
     rows = [
-        [InlineKeyboardButton("💰 Оплаты", callback_data="payments:paid:1")],
+        [InlineKeyboardButton("💰 Оплаты", callback_data="payments:paid:1"),
+         InlineKeyboardButton("📅 Оплаты по периодам",
+                              callback_data="payperiod:day:1")],
         [InlineKeyboardButton("🖥 Серверы", callback_data="servers_menu")],
         [InlineKeyboardButton("💳 Платёжная система", callback_data="platega_menu")],
         [InlineKeyboardButton("🔍 Сверка с Platega", callback_data="reconcile_menu")],
