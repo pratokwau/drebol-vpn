@@ -8,6 +8,8 @@
 from __future__ import annotations
 from html import escape
 
+from web.snow import SNOW_SNIPPET
+
 # Новый логотип (2026-11-08): вордмарк «drebol vpn» с синим свечением,
 # кремовые буквы на чёрном фоне. Кроп 760×346 из присланной картинки,
 # фон вырезан в прозрачность (мягкая маска), поэтому логотип
@@ -6143,6 +6145,7 @@ def build_page(bot_username: str, title: str = "Drebol VPN",
 
 <script>{_LENIS_JS}</script>
 <script>{JS}</script>
+{SNOW_SNIPPET}
 </body>
 </html>
 """
@@ -6296,6 +6299,7 @@ def _pay_page(kind: str) -> str:
   }}, 1000);
 }})();
 </script>
+{SNOW_SNIPPET}
 </body>
 </html>
 """
@@ -6736,6 +6740,7 @@ def _doc_page(kind: str) -> str:
     <a href="{BOT_URL}">Открыть Telegram-бот</a>
   </div>
 </div>
+{SNOW_SNIPPET}
 </body>
 </html>
 """

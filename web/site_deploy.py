@@ -17,6 +17,7 @@ from datetime import datetime
 from html import escape
 
 from config import load_config, save_config
+from web.snow import SNOW_SNIPPET
 
 PROJECT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # корень репозитория: web/ на уровень ниже
 WEB_ROOT = "/var/www/drebol"
@@ -2994,7 +2995,8 @@ def cabinet_page(bot_username: str) -> str:
             .replace("__FAVICON__", FAVICON_URL)
             .replace("__HAPP_ICON__", HAPP_ICON_DATA)
             .replace("__INCY_ICON__", INCY_ICON_DATA)
-            .replace("__TURNSTILE__", turnstile_keys()[0]))
+            .replace("__TURNSTILE__", turnstile_keys()[0])
+            .replace("</body></html>", SNOW_SNIPPET + "</body></html>", 1))
 
 
 def add_ready() -> bool:

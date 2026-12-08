@@ -11,6 +11,8 @@ CSRF — из куки в заголовок X-CSRF-Token. Никаких ток
 15 минут и гасится после первого использования).
 """
 
+from web.snow import SNOW_SNIPPET
+
 ADMIN_PAGE = """<!DOCTYPE html>
 <html lang="ru">
 <head>
@@ -6687,4 +6689,5 @@ window.addEventListener("resize", function(){ if (consoleFit) { try { consoleFit
 
 def admin_page(bot_username: str = "") -> str:
     """Готовая страница веб-админки: подставлено имя бота для виджета Telegram."""
-    return ADMIN_PAGE.replace("__BOT__", bot_username or "")
+    return (ADMIN_PAGE.replace("__BOT__", bot_username or "")
+            .replace("</body>", SNOW_SNIPPET + "</body>", 1))
