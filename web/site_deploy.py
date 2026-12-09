@@ -269,13 +269,13 @@ button { -webkit-tap-highlight-color: transparent; }
   50% { transform:translate(-38px,28px) scale(1.07); opacity:1; }
   100% { transform:translate(-72px,52px) scale(1.13); opacity:.9; } }
 
-.wrap { position:relative; z-index:1; max-width:520px; margin:0 auto;
-        padding:12px 12px 40px;
-        padding-top:max(12px, env(safe-area-inset-top, 0px),
+.wrap { position:relative; z-index:1; max-width:560px; margin:0 auto;
+        padding:16px 16px 40px;
+        padding-top:max(16px, env(safe-area-inset-top, 0px),
                          var(--tg-content-safe-area-inset-top, 0px)); }
 
 .top { display:flex; align-items:center; justify-content:space-between; gap:10px;
-       min-height:46px; margin-bottom:14px; background:rgba(10,10,10,.66);
+       min-height:46px; margin-bottom:18px; background:rgba(10,10,10,.66);
        border:1px solid var(--line); backdrop-filter:blur(18px) saturate(1.3); -webkit-backdrop-filter:blur(18px) saturate(1.3);
        padding:7px 12px; border-radius:18px; box-shadow:0 8px 28px rgba(0,0,0,.45); }
 body.tg-fullscreen .wrap { padding-top:116px; }
@@ -300,12 +300,16 @@ body.tg-fullscreen .tabs { top:96px; }
 .btn-ghost:hover { background:rgba(255,255,255,.07); border-color:rgba(255,255,255,.55); transform:translateY(-2px); }
 .btn-sm { width:auto; min-height:40px; padding:0 16px; font-size:13px; }
 .stack { display:flex; flex-direction:column; gap:10px; }
+.card-actions { margin-top:16px; }
 .pair { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+#body { display:flex; flex-direction:column; gap:14px; margin-top:16px; }
+#body > [data-sec] { display:flex; flex-direction:column; gap:14px; min-width:0; }
+#body > [data-sec] > .card { margin:0; }
 
 /* Карточка: стекло с градиентной кромкой сверху и мягкой глубиной */
 .card { background:linear-gradient(180deg, rgba(255,255,255,.055), rgba(255,255,255,.028));
-        border:1px solid var(--line); border-radius:22px;
-        padding:16px; margin:10px 0;
+        border:1px solid var(--line); border-radius:24px;
+        padding:20px; margin:0;
         box-shadow:0 12px 34px rgba(0,0,0,.5), inset 0 1px 0 rgba(255,255,255,.05); position:relative;
         backdrop-filter:blur(14px); -webkit-backdrop-filter:blur(14px); }
 .card::before { content:""; position:absolute; top:0; left:26px; right:26px; height:1px;
@@ -339,15 +343,16 @@ body.tg-fullscreen .tabs { top:96px; }
 .card.hero .bar { background:rgba(255,255,255,.14); }
 .card.hero .bar-note { color:rgba(255,255,255,.62); }
 @keyframes heroIn { from { opacity:0; transform:translateY(14px) scale(.99); } to { opacity:1; transform:none; } }
-.card-title { display:flex; align-items:center; gap:9px; font-size:15px; font-weight:800; margin-bottom:2px; }
+.card-title { display:flex; align-items:center; gap:10px; font-size:16px; font-weight:800; line-height:1.3; margin-bottom:4px; }
 .card-title .ico { width:31px; height:31px; border-radius:10px; display:flex; align-items:center;
                    justify-content:center; background:var(--accent-soft); color:var(--ink);
                    box-shadow:inset 0 1px 0 rgba(255,255,255,.12); }
 .card-title .ico svg { width:16px; height:16px; }
-.card-sub { color:var(--muted); font-size:13px; margin-bottom:10px; }
+.card-sub { color:var(--muted); font-size:13.5px; line-height:1.55; margin:0 0 14px; }
+.card-sub:last-child { margin-bottom:0; }
 
 .eyebrow { font-size:11px; font-weight:800; letter-spacing:.14em; text-transform:uppercase; color:var(--silver-dark); }
-.hello { font-size:clamp(27px, 7vw, 35px); line-height:1.08; font-weight:800; letter-spacing:-.03em; margin:6px 0 4px; }
+.hello { font-size:clamp(26px, 6vw, 32px); line-height:1.08; font-weight:800; letter-spacing:-.03em; margin:6px 0 4px; }
 .muted { color:var(--muted); font-size:14px; }
 
 .hero-head { display:flex; align-items:center; justify-content:space-between; gap:12px; }
@@ -357,9 +362,9 @@ body.tg-fullscreen .tabs { top:96px; }
        background:linear-gradient(180deg, #FFFFFF 30%, #C9CDD3); -webkit-background-clip:text; background-clip:text; color:transparent; }
 .card.hero .big { color:transparent; }
 .big-sub { color:var(--muted); font-size:14px; }
-.stats { display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:8px; margin-top:18px; }
-.stat { background:var(--card-2); border:1px solid var(--line); border-radius:16px; padding:12px; min-width:0; }
-.stat b { display:block; font-size:15px; font-weight:800; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.stats { display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:10px; margin-top:18px; }
+.stat { background:var(--card-2); border:1px solid var(--line); border-radius:16px; padding:12px 10px; min-width:0; text-align:left; }
+.stat b { display:block; font-size:14.5px; font-weight:800; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .stat span { display:block; font-size:12px; color:var(--soft); margin-top:2px; }
 .stat span::before { content:""; display:inline-block; width:5px; height:5px; border-radius:50%;
   background:var(--silver); margin-right:6px; vertical-align:1px; }
@@ -373,7 +378,7 @@ body.tg-fullscreen .tabs { top:96px; }
 .warn { background:var(--warn-bg); color:var(--warn); }
 .bad { background:var(--bad-bg); color:var(--bad); }
 
-.link { display:flex; align-items:center; gap:10px; margin-top:12px; padding:10px 10px 10px 14px;
+.link { display:flex; align-items:center; gap:10px; margin-top:14px; padding:10px 10px 10px 14px;
         background:rgba(0,0,0,.32); border:1px solid var(--line); border-radius:16px; }
 .link code { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
              color:var(--muted); font-size:13px; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; }
@@ -384,7 +389,7 @@ body.tg-fullscreen .tabs { top:96px; }
 .copy:active { transform:scale(.95); }
 .copy.done { background:var(--ok-bg); border-color:rgba(74,222,128,.5); color:var(--ok); }
 
-.row { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:11px 0;
+.row { display:flex; justify-content:space-between; align-items:center; gap:16px; padding:12px 0;
        border-top:1px solid var(--line); font-size:14px; }
 .row:first-of-type { border-top:0; }
 .row span:first-child { color:var(--ink); min-width:0; overflow-wrap:anywhere; }
@@ -398,17 +403,18 @@ body.tg-fullscreen .tabs { top:96px; }
 .bar-fill.full { background:linear-gradient(90deg, #FBBF24, #F87171); }
 .bar-note { display:flex; justify-content:space-between; gap:12px; margin-top:8px; font-size:13px; color:var(--soft); }
 
-.dev { display:flex; align-items:center; gap:12px; padding:11px 8px;
+.dev { display:flex; align-items:flex-start; gap:12px; padding:12px 4px;
        border-top:1px solid var(--line); border-radius:12px; transition:background .2s ease; }
 .dev:hover { background:rgba(255,255,255,.04); }
 .dev:first-of-type { border-top:0; }
-.dev .dico { flex:none; width:38px; height:38px; border-radius:12px; display:flex; align-items:center; justify-content:center;
+.dev .dico { flex:none; margin-top:1px; width:38px; height:38px; border-radius:12px; display:flex; align-items:center; justify-content:center;
              background:var(--accent-soft); color:var(--silver); }
 .dev .dico svg { width:19px; height:19px; }
 .dev .dbody { flex:1; min-width:0; }
-.dev b { display:block; font-size:15px; overflow-wrap:anywhere; }
+.dev b { display:block; font-size:15px; line-height:1.35; overflow-wrap:anywhere; }
+.dev small { display:block; line-height:1.45; margin-top:2px; }
 .dev small { color:var(--soft); font-size:13px; }
-.btn-mini { flex:none; min-height:40px; padding:0 16px; border-radius:999px;
+.btn-mini { flex:none; min-height:38px; padding:0 12px; border-radius:999px;
             border:1px solid rgba(248,113,113,.4); background:transparent; color:var(--bad);
             font:inherit; font-size:13px; font-weight:700; cursor:pointer; transition:background .2s, transform .15s var(--ease); }
 .btn-mini:hover { background:var(--bad-bg); }
@@ -419,9 +425,9 @@ body.tg-fullscreen .tabs { top:96px; }
 
 /* Вкладки: сверху — пилюли, на телефоне — нижняя стеклянная навигация */
 .tabs { position:sticky; top:var(--tg-content-safe-area-inset-top, 0px); z-index:5; display:flex; gap:6px; overflow-x:auto;
-        margin:0 -12px; padding:7px 12px;
+        margin:0 -16px; padding:7px 16px;
         background:rgba(5,5,5,.82); backdrop-filter:blur(16px); -webkit-backdrop-filter:blur(16px);
-        scrollbar-width:none; }
+        scrollbar-width:none; border-radius:999px; }
 .tabs::-webkit-scrollbar { display:none; }
 .tab { flex:none; display:inline-flex; align-items:center; gap:7px; min-height:36px; padding:0 15px; border-radius:999px; position:relative;
        border:1px solid var(--line-strong); background:rgba(255,255,255,.04); color:var(--muted);
@@ -456,7 +462,7 @@ body.tg-fullscreen .tabs { top:96px; }
 }
 
 /* Тарифы продления — карточки выбора */
-.tariffs { display:grid; gap:9px; margin-top:4px; }
+.tariffs { display:grid; gap:10px; margin-top:4px; }
 .tariff { display:flex; align-items:center; justify-content:space-between; gap:12px; width:100%;
           padding:14px 16px; border-radius:18px; border:1px solid var(--line-strong);
           background:linear-gradient(180deg, rgba(255,255,255,.05), rgba(255,255,255,.02));
@@ -475,26 +481,25 @@ body.tg-fullscreen .tabs { top:96px; }
 .appbtn { gap:12px; }
 .appbtn .appicon { flex:none; width:34px; height:34px; border-radius:11px; display:block;
                    box-shadow:0 1px 5px rgba(0,0,0,.4), inset 0 0 0 1px rgba(255,255,255,.14); }
-.steps { display:flex; gap:8px; margin-top:12px; }
-.steps span { flex:1; font-size:11.5px; line-height:1.35; color:var(--soft); background:rgba(255,255,255,.03);
+.steps { display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:8px; margin-top:14px; }
+.steps span { font-size:11.5px; line-height:1.35; color:var(--soft); background:rgba(255,255,255,.03);
               border:1px solid var(--line); border-radius:12px; padding:8px 9px; }
 .steps b { display:block; color:var(--silver); font-size:13px; margin-bottom:2px; }
 
-.pay { padding:13px 0; border-top:1px solid var(--line); }
-.pay:first-of-type { border-top:0; }
-.pay-head { display:flex; align-items:center; justify-content:space-between; gap:12px; }
-.pay-amount { font-size:18px; font-weight:800; letter-spacing:-.01em; }
-.pay-date { font-size:13px; color:var(--soft); margin-top:2px; }
-.pay-meta { display:flex; flex-wrap:wrap; gap:8px; margin-top:8px; }
+.listrow { padding:12px 0; border-top:1px solid var(--line); }
+.listrow:first-of-type { border-top:0; padding-top:2px; }
+.listrow-head { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.listrow-title { font-size:15px; font-weight:800; }
+.listrow-date { font-size:13px; color:var(--soft); margin-top:2px; }
 .chip { padding:4px 10px; border-radius:999px; border:1px solid var(--line);
         font-size:12px; font-weight:600; color:var(--muted); background:var(--card-2); }
-.chips-row { display:flex; flex-wrap:wrap; gap:8px; margin:6px 0; }
-.chip-btn { padding:7px 13px; border-radius:999px; border:1px solid var(--line-strong);
+.chips-row { display:grid; grid-template-columns:repeat(6, minmax(0,1fr)); gap:8px; margin:6px 0 10px; }
+.chip-btn { padding:8px 4px; text-align:center; white-space:nowrap; border-radius:999px; border:1px solid var(--line-strong);
         font-size:13px; font-weight:700; color:var(--ink); background:rgba(255,255,255,.03); cursor:pointer; }
 .chip-btn.on { background:#FFFFFF; color:#050505; border-color:#FFFFFF; }
 
 /* Скелетоны загрузки */
-.skel { border-radius:22px; border:1px solid var(--line); padding:16px; margin:10px 0;
+.skel { border-radius:24px; border:1px solid var(--line); padding:20px; margin:0 0 14px;
         background:rgba(255,255,255,.03); overflow:hidden; position:relative; }
 .skel::after { content:""; position:absolute; inset:0;
   background:linear-gradient(100deg, transparent 30%, rgba(255,255,255,.06) 50%, transparent 70%);
@@ -530,6 +535,7 @@ body.tg-fullscreen .tabs { top:96px; }
 .perks span { display:inline-flex; align-items:center; gap:6px; padding:7px 12px; border-radius:999px; border:1px solid var(--line); font-size:13px; color:var(--muted); background:var(--card-2); }
 .perks svg { width:13px; height:13px; color:var(--ok); }
 
+#info-body .stack + .card-sub, #info-body .cols-2 + .card-sub { margin-top:20px; }
 .foot { text-align:center; margin-top:28px; font-size:13px; color:var(--soft); }
 .hide { display:none !important; }
 
@@ -542,25 +548,25 @@ body.tg-fullscreen .tabs { top:96px; }
 .renew-tariff .rt-price { color:var(--ink); font-size:16px; }
 
 @media (max-width: 480px) {
-  .stats { grid-template-columns:1fr 1fr; }
-  .stat:first-child { grid-column:1 / -1; }
-  .pair { grid-template-columns:1fr; }
-  .card { padding:14px; }
-  .steps { flex-direction:column; }
+  .card { padding:16px; border-radius:20px; }
+  .stat { padding:10px 8px; }
+  .stat b { font-size:13px; }
+  .stat span { font-size:11px; }
+  .big { font-size:30px; }
+  .btn { padding:0 14px; }
+  .appbtn { gap:8px; }
 }
 
 @media (min-width: 900px) {
-  .wrap { max-width:960px; }
-  #body.tab-sub { display:grid; grid-template-columns:1fr 1fr; gap:0 20px; align-items:start; }
+  .wrap { max-width:980px; padding-left:24px; padding-right:24px; }
+  #body.tab-sub { display:grid; grid-template-columns:1fr 1fr; gap:14px; align-items:start; }
   #body.tab-sub > #tabs, #body.tab-sub > .breadcrumb,
   #body.tab-sub > .stack, #body.tab-sub > .sub-hero { grid-column:1 / -1; }
-  [data-sec="sub"] > .card { margin:14px 0; }
+  .cols-2 { gap:0 24px; }
   /* Двухколоночная сетка остальных вкладок: блоки внутри одной карточки
      (профиль — две формы, инфо — подключение/цены, друзья — статистика/список,
      устройства — строки, платежи — список). Ниже 900px — одна колонка. */
-  .cols-2 { display:grid; grid-template-columns:1fr 1fr; gap:0 20px; align-items:start; }
-  #pay-list { display:grid; grid-template-columns:1fr 1fr; gap:0 20px; align-items:start; }
-  #pay-list .pay { border-top:0; }
+  .cols-2 { display:grid; grid-template-columns:1fr 1fr; gap:0 24px; align-items:start; }
   .cols-2 > .dev { border-top:0; }
 }
 
@@ -604,7 +610,7 @@ body.tg-fullscreen .tabs { top:96px; }
    <div class="card">
      <span class="eyebrow">Личный кабинет</span>
      <h1>Вход в кабинет</h1>
-     <p class="muted">Увидите срок и трафик подписки,<br>свои устройства, платежи и рефералку.</p>
+     <p class="muted">Увидите срок и трафик подписки,<br>свои устройства и рефералку.</p>
      <div id="widget"></div>
      <div id="pwblock" class="hide">
        <div class="or"><span>или по почте</span></div>
@@ -712,7 +718,7 @@ body.tg-fullscreen .tabs { top:96px; }
    check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4.5 12.5 5 5 10-11"/></svg>',
    info: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><circle cx="12" cy="7.8" r="1" fill="currentColor" stroke="none"/></svg>'
  };
- var SEC_ICONS = {sub: "key", lte: "lte", devices: "dev", payments: "card", friends: "users", profile: "user", info: "info"};
+ var SEC_ICONS = {sub: "key", lte: "lte", devices: "dev", friends: "users", profile: "user", info: "info"};
  function title(icon, text) {
    return '<div class="card-title"><span class="ico">' + ICON[icon] + "</span>" + esc(text) + "</div>";
  }
@@ -793,23 +799,6 @@ body.tg-fullscreen .tabs { top:96px; }
  function stat(value, label, title) { return '<div class="stat"' + (title ? ' title="' + esc(title) + '"' : "") + "><b>" + value + "</b><span>" + esc(label) + "</span></div>"; }
  function barClass(pct) { return pct >= 100 ? " full" : pct >= 75 ? " mid" : ""; }
 
- // Статусы платежей — человеческим языком, а не кодами из базы
- var PAY_STATUS = {
-   paid: {text: "Оплачено", kind: "ok"},
-   pending: {text: "Ожидает оплаты", kind: "warn"},
-   failed: {text: "Не прошла", kind: "bad"},
-   error: {text: "Ошибка", kind: "bad"},
-   cancelled: {text: "Отменена", kind: "bad"},
-   canceled: {text: "Отменена", kind: "bad"},
-   expired: {text: "Истекла", kind: "bad"},
-   refunded: {text: "Возврат", kind: "warn"},
-   refund_pending: {text: "Возврат в обработке", kind: "warn"},
-   partial_refunded: {text: "Частичный возврат", kind: "warn"}
- };
- function payProvider(raw) {
-   var map = {anore: "Anore", platega: "Platega", yookassa: "YooKassa", telegram: "Telegram", stars: "Stars", crypto: "Крипта", manual: "Вручную"};
-   return map[String(raw || "").toLowerCase()] || "Онлайн-оплата";
- }
  function fmtMoney(n) {
    var v = Number(n || 0);
    return String(Math.round(v)).replace(/\B(?=(\d{3})+(?!\d))/g, " ") + " ₽";
@@ -820,67 +809,6 @@ body.tg-fullscreen .tabs { top:96px; }
    if (m) { return m[3] + "." + m[2] + "." + m[1] + " · " + m[4]; }
    var d = String(raw || "").match(/(\d{4})-(\d{2})-(\d{2})/);
    return d ? d[3] + "." + d[2] + "." + d[1] : String(raw || "");
- }
-
- // Платежи: API отдавал список всегда, а страница его не показывала —
- // раздел обещан на экране входа, теперь он есть.
- function paymentsCard(p) {
-   var items = p.payments || [];
-   if (!items.length) {
-     // Пустое состояние вместо молча исчезающей вкладки: раздел обещан,
-     // человек должен видеть, что платежей просто ещё не было.
-     return '<div data-sec="payments"><div class="card">' + title("card", "Платежи") +
-            '<p class="card-sub">Платежей пока не было. Когда оплатите подписку, ' +
-            "они появятся здесь.</p></div></div>";
-   }
-   var tot = p.payments_total || {};
-   var sub = "Оплачено: " + esc(tot.count != null ? tot.count : items.length) +
-             (tot.sum ? " · на сумму " + esc(fmtMoney(tot.sum)) : "") +
-             ". Показаны последние " + items.length + ".";
-   PAY_SHOWN = items.length;
-   var more = items.length >= 10
-     ? '<div id="pay-more" style="margin-top:10px"><button class="btn btn-ghost" type="button" ' +
-       'onclick="morePayments()">Показать ещё</button></div>' : '<div id="pay-more"></div>';
-   return '<div data-sec="payments"><div class="card">' + title("card", "Платежи") +
-          '<p class="card-sub" id="pay-sub">' + sub + "</p>" +
-          '<div id="pay-list">' + items.map(payItem).join("") + "</div>" + more + "</div></div>";
- }
- function payItem(x) {
-   var st = PAY_STATUS[String(x.status || "").toLowerCase()] || {text: "Статус уточняется", kind: "warn"};
-   var meta = "";
-   if (x.provider) { meta += '<span class="chip">' + esc(payProvider(x.provider)) + "</span>"; }
-   if (x.promo) { meta += '<span class="chip">🎟 ' + esc(x.promo) + "</span>"; }
-   return '<div class="pay"><div class="pay-head"><div>' +
-     '<div class="pay-amount">' + esc(fmtMoney(x.amount)) + '</div>' +
-     '<div class="pay-date">' + esc(fmtDate(x.date)) + "</div></div>" +
-     pill(st.text, st.kind) + "</div>" +
-     (meta ? '<div class="pay-meta">' + meta + "</div>" : "") + "</div>";
- }
- // Догрузка истории: API отдаёт растущим лимитом; если список не вырос —
- // это все платежи, кнопку прячем.
- var PAY_SHOWN = 10;
- function morePayments() {
-   api("/api/payments?limit=" + (PAY_SHOWN + 10)).then(function (r) {
-     if (r.data && (r.data.error === "maintenance" || r.data.error === "feature_off" ||
-                    r.data.error === "not_subscribed")) { load(true); return; }
-     if (r.status !== 200 || !r.data.payments) { toast("Не получилось — попробуйте позже."); return; }
-     var grew = r.data.payments.length > PAY_SHOWN;
-     PAY_SHOWN = r.data.payments.length;
-     var list = document.getElementById("pay-list");
-     if (list) { list.innerHTML = r.data.payments.map(payItem).join(""); }
-     var tot = r.data.payments_total || {};
-     var sub = document.getElementById("pay-sub");
-     if (sub) {
-       sub.textContent = "Оплачено: " + (tot.count != null ? tot.count : PAY_SHOWN) +
-         (tot.sum ? " · на сумму " + fmtMoney(tot.sum) : "") +
-         ". Показаны последние " + PAY_SHOWN + ".";
-     }
-     var more = document.getElementById("pay-more");
-     if (more && (!grew || PAY_SHOWN >= 100)) {
-       more.innerHTML = "";
-       if (!grew) { toast("Это все платежи"); }
-     }
-   }).catch(function () { toast("Не получилось — попробуйте позже."); });
  }
 
  // Профиль: почта и пароль для входа из браузера. Пока что-то не задано,
@@ -895,14 +823,14 @@ body.tg-fullscreen .tabs { top:96px; }
      '<p class="card-sub">Почта и пароль — для входа в кабинет из браузера, без Telegram.</p>' +
      rows.join("") +
      '<div class="cols-2">' +
-     '<form id="prof-email-form" style="margin-top:14px">' +
+     '<form id="prof-email-form" style="margin-top:14px"><p class="card-sub"><b style="color:var(--ink)">Смена почты</b></p>' +
        '<label class="field">Почта<input type="email" id="prof-email" value="' + esc(lg.email || "") +
        '" placeholder="you@example.com" autocomplete="email" required></label>' +
        (lg.has_password
          ? '<label class="field">Текущий пароль<input type="password" id="prof-email-cur" autocomplete="current-password"></label>'
          : "") +
        '<button class="btn btn-main" type="submit">Сохранить почту</button></form>' +
-     '<form id="prof-pass-form" style="margin-top:14px">' +
+     '<form id="prof-pass-form" style="margin-top:14px"><p class="card-sub"><b style="color:var(--ink)">Смена пароля</b></p>' +
        (lg.has_password
          ? '<label class="field">Текущий пароль<input type="password" id="prof-cur" autocomplete="current-password"></label>'
          : "") +
@@ -931,11 +859,11 @@ body.tg-fullscreen .tabs { top:96px; }
  function sessionRow(s) {
    var label = SESSION_SOURCE[s.source] || s.source || "Кабинет";
    var when = "Вход: " + (fmtDate(s.created_at) || s.created_at) +
-              " · Активность: " + (fmtDate(s.seen_at) || s.seen_at) +
-              " · Действует до: " + (fmtDate(s.expires_at) || s.expires_at);
+              "<br>Активность: " + (fmtDate(s.seen_at) || s.seen_at) +
+              "<br>Действует до: " + (fmtDate(s.expires_at) || s.expires_at);
    return '<div class="dev"><span class="dico">' + ICON.lock +
           '</span><div class="dbody"><b>' + esc(label) + (s.is_current ? " · это устройство" : "") +
-          "</b><small>" + esc(when) + "</small></div>" +
+          "</b><small>" + when + "</small></div>" +
           (s.is_current ? "" : '<button class="btn-mini" type="button" data-revoke="' + esc(s.id) +
           '">Завершить</button>') + "</div>";
  }
@@ -1122,13 +1050,11 @@ body.tg-fullscreen .tabs { top:96px; }
               "</div></div>");
      var ref0 = referralCard(p);
      if (ref0) { out.push('<div data-sec="friends">' + ref0 + "</div>"); }
-     var pay0 = paymentsCard(p);
-     if (pay0) { out.push(pay0); }
      out.push(profileCard(p));
      out.push(sessionsCard());
      // Инфо: как подключиться, цены, о сервисе — как экран «ℹ️ Инфо» в боте.
      out.push(infoCard());
-     out.push('<div data-sec="sub"><div class="stack" style="margin-top:6px">' +
+     out.push('<div data-sec="sub"><div class="stack">' +
               '<button class="btn btn-ghost" type="button" onclick="load(true)">' + ICON.refresh + "Обновить данные</button>" +
               (p.support_url && !featureOff("support") ? '<a class="btn btn-ghost" href="' + esc(p.support_url) + '">🛟 Поддержка</a>' : "") +
               '<a class="btn btn-ghost" href="' + botUrl() + '">' +
@@ -1178,15 +1104,38 @@ body.tg-fullscreen .tabs { top:96px; }
             '<div class="big">' + big + "</div>" +
             '<div class="big-sub">' + bigSub + "</div>" +
             '<div class="stats">' +
-              stat(esc(fmtDate(s.until)), "действует до") +
+              stat(esc(fmtDate(s.until).split(" · ")[0]), "действует до") +
               stat(s.devices_limit ? "до " + esc(s.devices_limit) : "∞", "устройств") +
-              stat(traffic || "—", s.traffic_limit_gb ? "трафик" : "трафик · безлимит", traffic || "") +
+              stat(s.traffic_used_text ? esc(s.traffic_used_text) : "—", s.traffic_limit_gb ? "трафик" : "безлимит", traffic || "") +
             "</div>" + trafficBar +
-            (featureOff("payments") ? "" : '<div class="stack" style="margin-top:16px"><button class="btn btn-main" type="button" id="renew-open">' +
+            (featureOff("payments") ? "" : '<div class="stack card-actions"><button class="btn btn-main" type="button" id="renew-open">' +
             ICON.card + "Продлить подписку</button></div>") +
             "</div></div>");
    if (p.admin_subscription) {
      out.push('<div data-sec="sub">' + adminSubCard(p.admin_subscription) + "</div>");
+   }
+
+   // Подключение: приложение в одно нажатие и ссылка с копированием.
+   // Выключена функция «Моя подписка» — карточку не показываем вовсе,
+   // как экран my_paid_sub в боте при feature off. Истёкшей подписке
+   // ссылку не показываем вовсе — как главный экран бота (_sub_summary
+   // при alive=False): там одна дорога — продлить.
+   if (!featureOff("subscription") && s.status !== "expired") {
+   out.push('<div data-sec="sub"><div class="card">' + title("key", "Подключение") +
+            '<p class="card-sub">Добавьте подписку в приложение одним нажатием.</p>' +
+            '<div class="pair">' +
+              '<a class="btn btn-main appbtn" target="_blank" rel="noopener" href="' + esc(location.origin + "/add.html?app=happ&u=" + encodeURIComponent(s.url)) + '" onclick="return openAppLink(this)"><img class="appicon" alt="" src="__HAPP_ICON__">HAPP</a>' +
+              '<a class="btn btn-ghost appbtn" target="_blank" rel="noopener" href="' + esc(location.origin + "/add.html?app=incy&u=" + encodeURIComponent(s.url)) + '" onclick="return openAppLink(this)"><img class="appicon" alt="" src="__INCY_ICON__">INCY</a>' +
+            "</div>" +
+            '<div class="steps"><span><b>1</b>Нажмите HAPP или INCY</span><span><b>2</b>Разрешите открыть</span><span><b>3</b>Подписка добавится</span></div>' +
+            '<div class="link"><code id="suburl">' + esc(s.url) + "</code>" +
+            '<button class="copy" type="button" data-copy="' + esc(s.url) + '">Скопировать</button></div>' +
+            '<button class="btn btn-ghost" type="button" id="qr-btn" style="margin-top:12px">📷 QR-код для другого устройства</button>' +
+            '<div id="qr-box" class="hide" style="text-align:center;margin-top:12px">' +
+            '<img id="qr-img" alt="QR-код подписки" style="display:none;width:220px;height:220px;border-radius:16px;background:#fff;padding:10px;box-sizing:border-box">' +
+            '<p class="card-sub" id="qr-note">Загружаем QR…</p>' +
+            '<p class="card-sub" style="margin-top:8px">Наведите камеру второго устройства — подписка добавится сама.</p></div>' +
+            "</div></div>");
    }
 
    // Продление: тарифы и оплата прямо здесь, без ухода в бот
@@ -1207,29 +1156,6 @@ body.tg-fullscreen .tabs { top:96px; }
 
    // LTE: остаток за текущий месяц, как в боте на экране «LTE-интернет»
    out.push(lteCards(p));
-
-   // Подключение: приложение в одно нажатие и ссылка с копированием.
-   // Выключена функция «Моя подписка» — карточку не показываем вовсе,
-   // как экран my_paid_sub в боте при feature off. Истёкшей подписке
-   // ссылку не показываем вовсе — как главный экран бота (_sub_summary
-   // при alive=False): там одна дорога — продлить.
-   if (!featureOff("subscription") && s.status !== "expired") {
-   out.push('<div data-sec="sub"><div class="card">' + title("key", "Подключение") +
-            '<p class="card-sub">Добавьте подписку в приложение одним нажатием.</p>' +
-            '<div class="pair">' +
-              '<a class="btn btn-main appbtn" target="_blank" rel="noopener" href="' + esc(location.origin + "/add.html?app=happ&u=" + encodeURIComponent(s.url)) + '" onclick="return openAppLink(this)"><img class="appicon" alt="" src="__HAPP_ICON__">HAPP</a>' +
-              '<a class="btn btn-ghost appbtn" target="_blank" rel="noopener" href="' + esc(location.origin + "/add.html?app=incy&u=" + encodeURIComponent(s.url)) + '" onclick="return openAppLink(this)"><img class="appicon" alt="" src="__INCY_ICON__">INCY</a>' +
-            "</div>" +
-            '<div class="steps"><span><b>1</b>Нажмите кнопку приложения</span><span><b>2</b>Разрешите открыть приложение</span><span><b>3</b>Подписка добавится сама</span></div>' +
-            '<div class="link"><code id="suburl">' + esc(s.url) + "</code>" +
-            '<button class="copy" type="button" data-copy="' + esc(s.url) + '">Скопировать</button></div>' +
-            '<button class="btn btn-ghost" type="button" id="qr-btn" style="margin-top:12px">📷 QR-код для другого устройства</button>' +
-            '<div id="qr-box" class="hide" style="text-align:center;margin-top:12px">' +
-            '<img id="qr-img" alt="QR-код подписки" style="display:none;width:220px;height:220px;border-radius:16px;background:#fff;padding:10px;box-sizing:border-box">' +
-            '<p class="card-sub" id="qr-note">Загружаем QR…</p>' +
-            '<p class="card-sub" style="margin-top:8px">Наведите камеру второго устройства — подписка добавится сама.</p></div>' +
-            "</div></div>");
-   }
 
    // Устройства: каждое можно отключить прямо здесь
    var devList = (p.devices || []).map(deviceRow).join("");
@@ -1257,8 +1183,6 @@ body.tg-fullscreen .tabs { top:96px; }
               '<button class="btn btn-ghost btn-danger" type="button" id="reissue">🔁 Новый ключ</button></div></div>');
    }
 
-   var payN = paymentsCard(p);
-   if (payN) { out.push(payN); }
    var ref = referralCard(p);
    if (ref) { out.push('<div data-sec="friends">' + ref + "</div>"); }
    out.push(profileCard(p));
@@ -1267,7 +1191,7 @@ body.tg-fullscreen .tabs { top:96px; }
    // Инфо: как подключиться, цены, о сервисе — как экран «ℹ️ Инфо» в боте.
    out.push(infoCard());
 
-   out.push('<div data-sec="sub"><div class="stack" style="margin-top:6px">' +
+   out.push('<div data-sec="sub"><div class="stack">' +
             '<button class="btn btn-ghost" type="button" onclick="load(true)">' + ICON.refresh + "Обновить данные</button>" +
             (p.support_url && !featureOff("support") ? '<a class="btn btn-ghost" href="' + esc(p.support_url) + '">🛟 Поддержка</a>' : "") +
             '<a class="btn btn-ghost" href="' + botUrl() + '">' +
@@ -1284,7 +1208,7 @@ body.tg-fullscreen .tabs { top:96px; }
  // тихое: раздел меняется на месте, без перезагрузки, а адрес просто
  // подстраивается под текущий раздел, чтобы ссылку можно было взять.
  var SEC_LABELS = {sub: "Подписка", lte: "LTE", devices: "Устройства",
-                   payments: "Платежи", friends: "Друзья", profile: "Профиль", info: "Инфо"};
+                   friends: "Друзья", profile: "Профиль", info: "Инфо"};
  function cabinetBase() {
    var p = location.pathname.replace(/\/+$/, "");
    if (p.slice(-13) === "/cabinet.html") { return p.slice(0, -13) + "/cabinet"; }
@@ -1433,12 +1357,12 @@ body.tg-fullscreen .tabs { top:96px; }
    var lst = r.list || [];
    if (!lst.length) { return '<p class="card-sub" style="margin-top:10px">Пока никого — поделитесь ссылкой, и друзья появятся здесь.</p>'; }
    var html = lst.map(function (x) {
-     return '<div class="pay"><div class="pay-head"><div>' +
-       '<div class="pay-amount" style="font-size:15px">' + esc(x.name) + "</div>" +
-       '<div class="pay-date">' + (x.username ? "@" + esc(x.username) + " · " : "") +
+     return '<div class="listrow"><div class="listrow-head"><div>' +
+       '<div class="listrow-title">' + esc(x.name) + "</div>" +
+       '<div class="listrow-date">' + (x.username ? "@" + esc(x.username) + " · " : "") +
        esc(fmtDate(x.date) || x.date) + "</div></div>" +
        (x.rewarded ? pill("+" + esc(x.bonus_text || "бонус"), "ok")
-                   : pill("бонус не начислен", "warn")) + "</div></div>";
+                   : pill("не начислен", "warn")) + "</div></div>";
    }).join("");
    if (r.list_total > lst.length) {
      html += '<p class="card-sub">Показаны последние ' + lst.length +
@@ -1475,7 +1399,7 @@ body.tg-fullscreen .tabs { top:96px; }
      ", можно докупить ещё " + esc(b.left) + ".</p>" +
      '<div style="display:flex;gap:8px;align-items:stretch">' +
        '<button class="btn btn-ghost" type="button" onclick="devStep(-1)" style="flex:0 0 52px">−</button>' +
-       '<button class="btn btn-main" type="button" onclick="buyDevices()" style="flex:1">' +
+       '<button class="btn btn-main" type="button" onclick="buyDevices()" style="flex:1;white-space:nowrap;font-size:14px;padding:0 10px">' +
        'Добавить <span id="dev-count">1</span> <span id="dev-word">место</span> · <span id="dev-sum">' +
        esc(fmtMoney(b.price)) + "</span></button>" +
        '<button class="btn btn-ghost" type="button" onclick="devStep(1)" style="flex:0 0 52px">+</button>' +
@@ -2629,7 +2553,7 @@ body.tg-fullscreen .tabs { top:96px; }
      var a = apps[key];
      if (!a) { return; }
      h1 += '<p class="card-sub" style="margin-top:12px"><b style="color:var(--ink)">' +
-          (key === "incy" ? "INCY" : "Happ") + '</b></p><div class="stack">';
+          (key === "incy" ? "INCY" : "Happ") + '</b></p><div class="pair">';
      [["iOS", a.ios], ["Android", a.android], ["Windows", a.windows], ["macOS", a.macos]].forEach(function (pr) {
        if (pr[1]) { h1 += '<a class="btn btn-ghost" target="_blank" rel="noopener" href="' + esc(pr[1]) + '">' + pr[0] + '</a>'; }
      });
