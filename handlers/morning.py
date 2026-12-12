@@ -58,7 +58,7 @@ DEFAULTS = {
 _FALL_LABELS = {
     "panel": "Панель",
     "sub": "Ссылки подписок",
-    "site:vpn.drbl.tech": "Сайт",
+    "site:drebol.space": "Сайт", "site:vpn.drbl.tech": "Сайт",
     "site:key.drbl.tech": "Страница подписки",
 }
 

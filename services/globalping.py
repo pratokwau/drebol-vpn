@@ -55,7 +55,7 @@ SUB_ID_DOMAINS = frozenset({"key.drbl.tech"})
 
 # (подпись, домен) — что проверяем
 TARGETS: list[tuple[str, str]] = [
-    ("Сайт", "vpn.drbl.tech"),
+    ("Сайт", "drebol.space"),
     ("Подписка", "key.drbl.tech"),
     ("Германия", "berlin.tembadr.tech"),
 ]

@@ -5170,7 +5170,7 @@ async function loadHealth(){
   }
   const siteKeys = Object.keys(sites);
   if (siteKeys.length) {
-    const SITE_LABELS = {"site:vpn.drbl.tech": "Сайт", "site:key.drbl.tech": "Страница подписки"};
+    const SITE_LABELS = {"site:drebol.space": "Сайт", "site:vpn.drbl.tech": "Сайт", "site:key.drbl.tech": "Страница подписки"};
     h += '<h3>Сайты</h3><div class="tblwrap"><table><thead><tr><th>Сайт</th><th>Статус</th><th>Код</th><th>Отклик</th></tr></thead><tbody>';
     siteKeys.forEach(function(k){
       const v = sites[k] || {};

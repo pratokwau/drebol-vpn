@@ -3887,7 +3887,7 @@ async def build_current(bot_username: str) -> tuple:
     except Exception:
         logo_bytes = _asset(LOGO_NAME)
     # кабинет лежит рядом со страницей — ссылка относительная, без .html
-    cabinet = "cabinet" if cfg.get("webapi_public") else ""
+    cabinet = "https://cab.drebol.space" if cfg.get("webapi_public") else ""
     page = build_page(
         bot_username=bot_username,
         cabinet_url=cabinet,
@@ -3912,7 +3912,7 @@ def cabinet_ready() -> bool:
 
 
 def cabinet_link() -> str:
-    return f"{site_url()}/cabinet" if cabinet_ready() else ""
+    return "https://cab.drebol.space" if cabinet_ready() else ""
 
 
 def pay_redirect_urls() -> dict:

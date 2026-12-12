@@ -2732,7 +2732,7 @@ async def platega_settings(request):
     if err is not None:
         return err
     cfg = load_config()
-    base = site.site_url() or "https://vpn.drbl.tech"
+    base = site.site_url() or "https://drebol.space"
     return web.json_response({
         "merchant": _mask(cfg.get("platega_merchant_id")),
         "methods": "СБП, карта, крипта — выбирает плательщик на форме",

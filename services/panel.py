@@ -603,7 +603,7 @@ async def get_traffic_snapshot() -> dict:
 
 # ── Проверка живости ──────────────────────────────────────────────────────────
 
-SITE_URLS = ("https://vpn.drbl.tech/", "https://key.drbl.tech/")
+SITE_URLS = ("https://drebol.space/", "https://key.drbl.tech/")
 
 
 async def probe_sites() -> dict:
@@ -630,14 +630,14 @@ async def probe_sites() -> dict:
                                      trust_env=True) as session:
         start = time.monotonic()
         try:
-            async with session.head("https://vpn.drbl.tech/",
+            async with session.head("https://drebol.space/",
                                     allow_redirects=True) as resp:
                 code = resp.status
                 ok = code < 500
                 err = "" if ok else f"HTTP {code}"
         except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
             code, ok, err = None, False, str(exc)[:80]
-        out["site:vpn.drbl.tech"] = {
+        out["site:drebol.space"] = {
             "ok": ok, "code": code,
             "ms": int((time.monotonic() - start) * 1000), "error": err}
 

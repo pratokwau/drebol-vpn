@@ -2658,7 +2658,7 @@ def _downtime_label(target: str) -> str:
     if target == "sub":
         return "Ссылки подписок"
     if target.startswith("site:"):
-        return ("Сайт" if target == "site:vpn.drbl.tech"
+        return ("Сайт" if target in ("site:drebol.space", "site:vpn.drbl.tech")
                 else "Страница подписки")
     if target.startswith("node:"):
         return f"Узел {target[5:]}"
@@ -5150,7 +5150,7 @@ async def _healthcheck_tick(context):
     # переходы сайтов — в алерты: раньше о них молчали,
     # а падение сайта админ узнавал от клиентов
     _site_labels = {
-        "site:vpn.drbl.tech": "Сайт vpn.drbl.tech",
+        "site:drebol.space": "Сайт drebol.space", "site:vpn.drbl.tech": "Сайт vpn.drbl.tech",
         "site:key.drbl.tech": "Страница подписки key.drbl.tech",
     }
     _down_before = set(cfg.get("sites_down") or [])

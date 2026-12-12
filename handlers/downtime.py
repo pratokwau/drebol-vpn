@@ -28,7 +28,7 @@ def target_label(target: str) -> str:
     if target == "sub":
         return "Ссылки подписок"
     if target.startswith("site:"):
-        return ("Сайт" if target == "site:vpn.drbl.tech"
+        return ("Сайт" if target in ("site:drebol.space", "site:vpn.drbl.tech")
                 else "Страница подписки")
     if target.startswith("node:"):
         return f"Узел {target[5:]}"

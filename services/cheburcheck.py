@@ -61,7 +61,7 @@ API_BASE = "https://cheburcheck.ru/api/v1"
 
 # (подпись, домен) — домены проверки; выбор хранится в config.json.
 TARGETS: list[tuple[str, str]] = [
-    ("Сайт", "vpn.drbl.tech"),
+    ("Сайт", "drebol.space"),
     ("Подписка", "key.drbl.tech"),
     ("Германия", "berlin.tembadr.tech"),
 ]
